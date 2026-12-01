@@ -117,6 +117,7 @@ export function renderRealUserIssuePage(input: {
   <header>
     <div>
       <h1>发放用户 Key</h1>
+      <a href="/gateway/admin/billing/v1/token-ranking-ui" style="color:inherit">万怡 Token 排行导出</a>
       <p class="sub">R760 权威签发（不同步 Azure 兼容栈）· 完整 key 只显示一次</p>
     </div>
     <div class="sub" id="status">未开始</div>

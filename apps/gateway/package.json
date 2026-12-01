@@ -16,6 +16,7 @@
     "@codex-gateway/research-agent": "0.1.0",
     "@codex-gateway/store-sqlite": "0.1.0",
     "ajv": "^8.18.0",
+    "exceljs": "^4.4.0",
     "fastify": "^5.8.5",
     "sharp": "^0.35.3"
   }

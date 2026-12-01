@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { Worker } from "node:worker_threads";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   defaultPublicModelAliasGroups,
@@ -86,6 +87,8 @@ import { renderRealUserIssuePage } from "./real-user-issue-page.js";
 import { captureIdentityInput, markIdentityFacts } from "./http/identity-request-audit.js";
 import { markGatewayError } from "./http/observation.js";
 import { registerBillingTokenCreditRoutes } from "./billing-token-credits.js";
+import { periodsForExport } from "./token-ranking-data.js";
+import { rankingPage } from "./token-ranking-page.js";
 
 export const billingAdminTokenEnvName = "GATEWAY_BILLING_ADMIN_TOKEN";
 export const billingAdminNextTokenEnvName = "GATEWAY_BILLING_ADMIN_TOKEN_NEXT";
@@ -866,6 +869,41 @@ export function registerBillingAdminRoutes(
     }
   );
 
+  app.get(
+    "/gateway/admin/billing/v1/token-ranking-ui", billingRouteOptions(), async (request, reply) => {
+      if (!isBillingAdminAuthConfigured(options)) {
+        return sendBillingError(request, reply, serviceUnavailable("Billing admin API is not configured."));
+      }
+      return billingPageSecurityHeaders(reply).type("text/html; charset=utf-8").send(rankingPage);
+    }
+  );
+  app.post<{ Body: { periods?: unknown } }>(
+    "/gateway/admin/billing/v1/token-ranking.xlsx", billingRouteOptions(), async (request, reply) => {
+      const authError = billingRoutePreflight(request, reply, options);
+      if (authError) return authError;
+      let periods;
+      try {
+        periods = periodsForExport(request.body?.periods, billingNow(options).getTime());
+      } catch (error) {
+        return sendBillingError(request, reply, invalidRequest(errorMessage(error)));
+      }
+      try {
+        const worker = new Worker(new URL("../dist/token-ranking-worker.js", import.meta.url), { workerData: periods });
+        const result = await new Promise<{ bytes?: Uint8Array; error?: string }>((resolve, reject) => {
+          worker.once("message", resolve);
+          worker.once("error", reject);
+          worker.once("exit", () => reject(new Error("Ranking worker exited before replying")));
+        });
+        if (!result.bytes) return sendBillingError(request, reply, serviceUnavailable(result.error ?? "排行榜生成失败。"));
+        return billingSecurityHeaders(reply)
+          .header("content-disposition", `attachment; filename="token-ranking-${periods.map(p => p.from + "_" + p.to).join("-")}.xlsx"`)
+          .type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+          .send(Buffer.from(result.bytes));
+      } catch {
+        return sendBillingError(request, reply, serviceUnavailable("排行榜生成失败，请检查服务端运行状态。"));
+      }
+    }
+  );
   app.get(
     "/gateway/admin/billing/v1/usage-ui",
     billingRouteOptions(),
@@ -2084,6 +2122,7 @@ function renderBillingUsagePage(input: { publicModels: BillingPublicModel[] }): 
 <body>
   <header>
     <h1>Billing Usage</h1>
+    <a href="/gateway/admin/billing/v1/token-ranking-ui" style="color:inherit">万怡 Token 排行导出</a>
     <label class="token">Billing token
       <input id="token" type="password" autocomplete="off" placeholder="Paste billing admin token">
     </label>
