@@ -1,5 +1,9 @@
 # System Status
 
+## Wanyi usage reader (2026-12-01 Beijing)
+
+R760 Gateway `ded8d51` serves the Wanyi ranking export with a scoped read-only credential. The public endpoint returned both November worksheets, rejected anonymous exports with HTTP 401, and denied the reader access to global usage, plans, account issuance, subject creation and entitlement changes with HTTP 403.
+
 ## Wanyi Token ranking export (2026-12-01 Beijing)
 
 At 12:26 R760 deployed Gateway `d6cb271` after in-flight requests and work reached zero. The Billing Admin usage and issuance pages link to the [ranking export](./wanyi-token-ranking.zh-CN.md). Both links and two consecutive public ready probes passed. An anonymous export returned HTTP 401. An authenticated export returned HTTP 200, and both November worksheets matched the verified 164 member-period rows and six totals. SQLite remained at schema 47 with quick_check OK and zero foreign-key violations.
