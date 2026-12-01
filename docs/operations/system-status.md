@@ -1,5 +1,9 @@
 # System Status
 
+## Wanyi Token ranking export (2026-12-01 Beijing)
+
+At 12:26 R760 deployed Gateway `d6cb271` after in-flight requests and work reached zero. The Billing Admin usage and issuance pages link to the [ranking export](./wanyi-token-ranking.zh-CN.md). Both links and two consecutive public ready probes passed. An anonymous export returned HTTP 401. An authenticated export returned HTTP 200, and both November worksheets matched the verified 164 member-period rows and six totals. SQLite remained at schema 47 with quick_check OK and zero foreign-key violations.
+
 ## GoldenCode Flash dual-provider routing restored (2026-11-26 Beijing)
 
 At 09:44 and 09:46 Tencent returned HTTP 402 (401008) for Flash image analysis. A direct text probe also received 402 for Flash while Tencent GLM-5.3 text returned 200. The image pool temporarily used TianKuan alone at 09:57. After the operator reported enabling postpaid billing, Tencent Flash passed direct text and image probes at 09:58.
