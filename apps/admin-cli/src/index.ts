@@ -461,6 +461,7 @@ billingTokenCommand
   .command("issue")
   .description("Issue a one-time visible billing admin token.")
   .requiredOption("--label <label>", "billing admin token label")
+  .option("--ranking-only", "allow only the Wanyi token ranking export")
   .option("--kind <kind>", "token kind: test or live", parseBillingAdminTokenKind, "test")
   .option("--expires-days <days>", "days until token expiration", parsePositiveInteger)
   .option("--expires-at <iso>", "absolute token expiration", parseDate)
@@ -472,6 +473,7 @@ billingTokenCommand
         params: {
           label: options.label,
           kind: options.kind,
+          ranking_only: Boolean(options.rankingOnly),
           expires_days: options.expiresDays,
           expires_at: options.expiresAt?.toISOString()
         }
@@ -488,6 +490,7 @@ billingTokenCommand
         const issued = issueBillingAdminToken({
           label,
           kind: options.kind,
+          rankingOnly: options.rankingOnly,
           expiresAt,
           metadata: parseJsonObjectOption(options.metadata, "metadata")
         });
@@ -1758,6 +1761,7 @@ interface UnifiedKeyIssueOptions {
 interface BillingTokenIssueOptions {
   label: string;
   kind: BillingAdminTokenKind;
+  rankingOnly?: boolean;
   expiresDays?: number;
   expiresAt?: Date;
   metadata?: string;

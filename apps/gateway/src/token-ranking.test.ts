@@ -3,6 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ExcelJS from "exceljs";
+import Fastify from "fastify";
+import { extractBillingAdminTokenPrefix, issueBillingAdminToken } from "@codex-gateway/core";
+import { createSqliteStore } from "@codex-gateway/store-sqlite";
+import { registerBillingAdminRoutes } from "./billing-admin.js";
 import { expect, it } from "vitest";
 import {
   collectRankings,
@@ -10,6 +14,31 @@ import {
   readRoster,
 } from "./token-ranking-data.js";
 import { rankingWorkbook } from "./token-ranking-workbook.js";
+
+it("accepts the ranking reader only on its export route and honors revocation", async () => {
+  const store = createSqliteStore({ path: ":memory:" });
+  const app = Fastify();
+  try {
+    const reader = issueBillingAdminToken({
+      label: "ranking reader", kind: "test", rankingOnly: true,
+      expiresAt: new Date(Date.now() + 86400000)
+    });
+    store.insertBillingAdminToken(reader.record);
+    registerBillingAdminRoutes(app, { access: null, tokenMode: "db", tokenStore: store });
+    const base = "/gateway/admin/billing/v1";
+    const headers = { authorization: `Bearer ${reader.token}` };
+    const exportRequest = () => app.inject({ method: "POST", url: base + "/token-ranking.xlsx", headers, payload: { periods: [] } });
+    expect(extractBillingAdminTokenPrefix(reader.token)).toBeNull();
+    expect((await exportRequest()).statusCode).toBe(400);
+    expect((await app.inject({ url: base + "/usage", headers })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: base + "/subjects", headers, payload: {} })).statusCode).toBe(403);
+    store.revokeBillingAdminTokenByPrefix(reader.record.prefix);
+    expect((await exportRequest()).statusCode).toBe(401);
+  } finally {
+    await app.close();
+    store.close();
+  }
+});
 
 it("uses Beijing request dates, joins settlements by either identifier, and preserves unknown and tied accounts", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ranking-"));

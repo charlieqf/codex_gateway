@@ -8,6 +8,7 @@ export interface IssueBillingAdminTokenInput {
   label: string;
   kind: BillingAdminTokenKind;
   expiresAt: Date;
+  rankingOnly?: boolean;
   metadata?: Record<string, unknown> | null;
   now?: Date;
 }
@@ -20,7 +21,8 @@ export interface IssuedBillingAdminToken {
 export function issueBillingAdminToken(input: IssueBillingAdminTokenInput): IssuedBillingAdminToken {
   const prefix = `${billingAdminTokenIdPrefix}_${input.kind}_${randomTokenPart(10)}`;
   const secret = randomTokenPart(32);
-  const token = `${prefix}.${secret}`;
+  // The marker is part of the hashed bearer. Older admin-only readers reject this format.
+  const token = input.rankingOnly ? `${prefix}.ranking.${secret}` : `${prefix}.${secret}`;
   const now = input.now ?? new Date();
 
   return {
@@ -36,7 +38,7 @@ export function issueBillingAdminToken(input: IssueBillingAdminTokenInput): Issu
       revokedAt: null,
       createdAt: now,
       lastUsedAt: null,
-      metadata: input.metadata ?? null
+      metadata: input.rankingOnly ? { ...input.metadata, scope: "wanyi-token-ranking" } : input.metadata ?? null
     }
   };
 }
@@ -44,6 +46,10 @@ export function issueBillingAdminToken(input: IssueBillingAdminTokenInput): Issu
 export function extractBillingAdminTokenPrefix(token: string): string | null {
   const match = /^(bat_(?:test|live)_[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{16,}$/.exec(token);
   return match?.[1] ?? null;
+}
+
+export function extractRankingReaderTokenPrefix(token: string): string | null {
+  return /^(bat_(?:test|live)_[A-Za-z0-9_-]{8,})\.ranking\.[A-Za-z0-9_-]{16,}$/.exec(token)?.[1] ?? null;
 }
 
 export function hashBillingAdminToken(token: string): string {

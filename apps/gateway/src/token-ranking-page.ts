@@ -10,7 +10,7 @@ button{font:inherit;font-weight:650;border:0;border-radius:6px;background:#234e6
 output{display:block;margin-top:10px}small{color:#53636d}
 </style></head><body><main><nav><a href="/gateway/admin/billing/v1/usage-ui">返回用量管理</a></nav>
 <h1>Token 排行导出</h1><p>按万怡内部名单统计。每个勾选的日期区间生成一张 Excel 工作表，起止日均按北京时间计入。</p>
-<form id="report"><label for="token">Billing Admin Token</label><input id="token" type="password" autocomplete="off" required>
+<form id="report"><label for="token">用量只读凭据或 Billing Admin Token</label><input id="token" type="password" autocomplete="off" required>
 <fieldset><legend><label><input type="checkbox" id="useMonth" checked>区间一 · 默认上月</label></legend><div class="dates"><label>开始日期<input id="mFrom" type="date" required></label><label>结束日期<input id="mTo" type="date" required></label></div></fieldset>
 <fieldset><legend><label><input type="checkbox" id="useWeek" checked>区间二 · 默认上周</label></legend><div class="dates"><label>开始日期<input id="wFrom" type="date" required></label><label>结束日期<input id="wTo" type="date" required></label></div></fieldset>
 <button type="submit">下载 Excel 排行榜</button><output role="status" aria-live="polite"></output></form></main>
@@ -24,8 +24,8 @@ el('mFrom').value=iso(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()-1,1));
 el('wFrom').value=iso(monday-7*day);el('wTo').value=iso(monday-day);
 const groups=[['useMonth','mFrom','mTo'],['useWeek','wFrom','wTo']];
 for(const [check,a,b] of groups){el(a).max=el(b).max=iso(midnight-day);el(check).onchange=()=>{el(a).disabled=el(b).disabled=!el(check).checked;};}
-el('token').value=sessionStorage.getItem('gatewayBillingAdminToken')||'';
-el('token').oninput=()=>sessionStorage.setItem('gatewayBillingAdminToken',el('token').value.trim());
+el('token').value=sessionStorage.getItem('gatewayRankingToken')||sessionStorage.getItem('gatewayBillingAdminToken')||'';
+el('token').oninput=()=>sessionStorage.setItem('gatewayRankingToken',el('token').value.trim());
 el('report').onsubmit=async event=>{
  event.preventDefault();const button=event.target.querySelector('button'),status=event.target.querySelector('output');
  const periods=groups.filter(([check])=>el(check).checked).map(([,a,b])=>({from:el(a).value,to:el(b).value}));

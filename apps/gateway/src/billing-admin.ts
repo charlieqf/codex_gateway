@@ -13,6 +13,7 @@ import {
   type IssuanceTaskStore,
   type IdentityAuditOperation,
   extractBillingAdminTokenPrefix,
+  extractRankingReaderTokenPrefix,
   GatewayError,
   issueAccessCredential,
   issueUnifiedClientKey,
@@ -879,7 +880,7 @@ export function registerBillingAdminRoutes(
   );
   app.post<{ Body: { periods?: unknown } }>(
     "/gateway/admin/billing/v1/token-ranking.xlsx", billingRouteOptions(), async (request, reply) => {
-      const authError = billingRoutePreflight(request, reply, options);
+      const authError = billingRoutePreflight(request, reply, options, "wanyi-token-ranking");
       if (authError) return authError;
       let periods;
       try {
@@ -1184,14 +1185,15 @@ function billingRouteOptions(identityAuditOperation?: IdentityAuditOperation) {
 function billingRoutePreflight(
   request: FastifyRequest,
   reply: FastifyReply,
-  options: BillingAdminRouteOptions
+  options: BillingAdminRouteOptions,
+  purpose: "admin" | "wanyi-token-ranking" = "admin"
 ): FastifyReply | null {
   if (!isBillingAdminAuthConfigured(options)) {
     return sendBillingError(request, reply, serviceUnavailable("Billing admin API is not configured."));
   }
   let authError: GatewayError | null;
   try {
-    authError = authenticateBillingAdminRequest(request, options);
+    authError = authenticateBillingAdminRequest(request, options, purpose);
   } catch (err) {
     request.log.error(
       {
@@ -1225,7 +1227,8 @@ function billingRoutePreflight(
 
 function authenticateBillingAdminRequest(
   request: FastifyRequest,
-  options: BillingAdminRouteOptions
+  options: BillingAdminRouteOptions,
+  purpose: "admin" | "wanyi-token-ranking"
 ): GatewayError | null {
   const authorization = request.headers.authorization;
   if (!authorization) {
@@ -1245,7 +1248,8 @@ function authenticateBillingAdminRequest(
   }
   const tokenMode = options.tokenMode ?? "hybrid";
   if (tokenMode !== "env" && options.tokenStore) {
-    const prefix = extractBillingAdminTokenPrefix(token);
+    const readerPrefix = extractRankingReaderTokenPrefix(token);
+    const prefix = readerPrefix ?? extractBillingAdminTokenPrefix(token);
     if (prefix) {
       const record = options.tokenStore.getBillingAdminTokenByPrefix(prefix);
       if (!record) {
@@ -1255,6 +1259,13 @@ function authenticateBillingAdminRequest(
       const verificationError = verifyBillingAdminToken(token, record, now);
       if (verificationError) {
         return verificationError;
+      }
+      if (readerPrefix && purpose !== "wanyi-token-ranking") {
+        return new GatewayError({
+          code: "capability_not_allowed",
+          message: "This credential can only read the Wanyi token ranking.",
+          httpStatus: 403
+        });
       }
       if (!record.lastUsedAt || now.getTime() - record.lastUsedAt.getTime() >= 60_000) {
         try {

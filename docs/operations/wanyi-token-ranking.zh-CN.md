@@ -1,8 +1,10 @@
 # 万怡内部 Token 排行导出
 
-从 Billing 用量管理或发放用户 Key 页面进入「万怡 Token 排行导出」，使用现有 Billing Admin Token。页面默认选中上个自然月和上个完整周一至周日。可修改日期或取消其中一个区间。下载的 Excel 每个区间一张表，不含手机号。
+从 Billing 用量管理或发放用户 Key 页面进入「万怡 Token 排行导出」，填入用量只读凭据或已有的 Billing Admin Token。页面默认选中上个自然月和上个完整周一至周日。可修改日期或取消其中一个区间。下载的 Excel 每个区间一张表，不含手机号。
 
-页面路径为 `/gateway/admin/billing/v1/token-ranking-ui`。脚本可用同一凭据调用 `POST /gateway/admin/billing/v1/token-ranking.xlsx`，请求使用 `Authorization: Bearer <Billing Admin Token>` 和 `Content-Type: application/json`。成功响应为 XLSX 二进制。
+用量只读凭据仅允许导出万怡名单内的用量。管理员使用现有 admin CLI 的 `billing-token issue --ranking-only --label <标签> --kind live --expires-days 30` 签发，使用 `billing-token revoke <公开前缀>` 撤销。完整凭据只在签发时返回一次。
+
+页面路径为 `/gateway/admin/billing/v1/token-ranking-ui`。脚本可用同一凭据调用 `POST /gateway/admin/billing/v1/token-ranking.xlsx`，请求使用 `Authorization: Bearer <凭据>` 和 `Content-Type: application/json`。成功响应为 XLSX 二进制。
 
 ```json
 {"periods":[{"from":"2026-11-01","to":"2026-11-30"},{"from":"2026-11-23","to":"2026-11-29"}]}
