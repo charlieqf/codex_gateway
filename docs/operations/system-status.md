@@ -1,5 +1,11 @@
 # System Status
 
+## MedEvidence shop signup dashboard (2026-12-04 Beijing)
+
+At 07:04 R760 deployed Gateway `d7b1047`. The [shop trial dashboard](https://goldencode.instmarket.com.au:1443/gateway/admin/billing/v1/trial-orders-ui) shows distinct first-time shop signups, their current account state and linked order history, with separate channel totals and order filters. The [merchant integration guide](../outbox/medevidence-shop-trial-api.zh-CN.md) documents registration, query, retries and activation.
+
+A live Chrome session authenticated with an independently issued Billing Admin credential and matched all six displayed totals and the user list count to the API. Anonymous data requests returned 401. Order filtering, mobile layout, page reload and logout passed. The public checks created no orders. The deployed image also passed isolated activation and paid-upgrade attribution checks. Public readiness passed twice, the Gateway had zero restarts, and schema 49 passed integrity and foreign-key checks.
+
 ## MedEvidence shop trial orders (2026-12-04 Beijing)
 
 At 06:27 R760 deployed Gateway `e23deb2`. A verified backup migrated from schema 47 to 49 in rehearsal. The live database passed `quick_check` and had zero foreign-key violations. Both R760 and an external client received two consecutive public ready responses. The Gateway had zero restarts and the other Compose containers retained their IDs.
