@@ -1,5 +1,13 @@
 # System Status
 
+## MedEvidence shop trial orders (2026-12-04 Beijing)
+
+At 06:27 R760 deployed Gateway `e23deb2`. A verified backup migrated from schema 47 to 49 in rehearsal. The live database passed `quick_check` and had zero foreign-key violations. Both R760 and an external client received two consecutive public ready responses. The Gateway had zero restarts and the other Compose containers retained their IDs.
+
+Twelve public requests covered all three durations, authenticated registration and query, missing authentication, invalid terms, replay, changed parameters, pagination and counts. All three synthetic orders stayed pending with no account or entitlement and were removed after verification. Registration request `req-9cfe09e2-ed37-4a95-b274-8f4813485e38` and filtered query `req-a1d26189-1e65-42fc-ad1a-30c1eed3baef` identify the smoke run.
+
+The deployed image passed an isolated signup and upgrade exercise with a simulated identity callback and upstream. The signup granted only the ordered trial, enforced the daily cap, and retained the subject, client key and order attribution after a monthly purchase. The local regression run passed 203 tests. Real SMS delivery and MedEvidence client SMS login remain unverified. [Billing integration guide](../medevidence-billing-integration-guide.external.zh-CN.md)
+
 ## Wanyi usage reader (2026-12-01 Beijing)
 
 R760 Gateway `ded8d51` serves the Wanyi ranking export with a scoped read-only credential. The public endpoint returned both November worksheets, rejected anonymous exports with HTTP 401, and denied the reader access to global usage, plans, account issuance, subject creation and entitlement changes with HTTP 403.
