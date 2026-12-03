@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { GatewayError, type BillingTrialOrder, type TrialOrderList, type TrialOrderQuery, type TrialOrderRecord } from "@codex-gateway/core";
+import { GatewayError, type BillingTrialOrder, type TrialOrderList, type TrialOrderQuery, type TrialOrderRecord, type TrialSignupUserPage } from "@codex-gateway/core";
 import { runInTransaction } from "./sql.js";
 
 const selectOrders = `SELECT o.rowid AS seq, o.order_id, o.phone_tail, o.duration, o.daily_tokens, o.status,
@@ -51,4 +51,25 @@ export function query(db: DatabaseSync, input: TrialOrderQuery): TrialOrderList 
     return {orders: page.map(({seq, ...record}) => record),
       next_cursor: rows.length > input.limit ? page[page.length - 1]!.seq : null, summary};
   });
+}
+
+export function signupUsers(db: DatabaseSync, input: TrialOrderQuery): TrialSignupUserPage {
+  const filters = ["status='applied'", "activation_context='signup'"];
+  const args: Array<string | number> = [];
+  if (input.phoneHash) { filters.push("phone_hash=?"); args.push(input.phoneHash); }
+  if (input.subjectId) { filters.push("subject_id=?"); args.push(input.subjectId); }
+  const cursor = input.cursor === undefined ? "" : "WHERE seq < ?";
+  if (input.cursor !== undefined) args.push(input.cursor);
+  const rows = db.prepare(`WITH first_grants AS (
+    SELECT min(rowid) AS seq FROM billing_trial_orders WHERE ${filters.join(" AND ")} GROUP BY subject_id
+  ), page AS (SELECT seq FROM first_grants ${cursor} ORDER BY seq DESC LIMIT ?)
+  SELECT page.seq, g.subject_id, s.state AS subject_state, g.phone_tail, g.processed_at AS signup_at,
+    count(*) AS linked_orders, count(*) FILTER (WHERE o.status='applied') AS applied_orders
+  FROM page JOIN billing_trial_orders g ON g.rowid=page.seq
+  JOIN subjects s ON s.id=g.subject_id
+  JOIN billing_trial_orders o ON o.subject_id=g.subject_id
+  GROUP BY page.seq ORDER BY page.seq DESC`).all(...args, input.limit + 1) as unknown as
+    Array<TrialSignupUserPage["users"][number] & {seq: number}>;
+  const page = rows.slice(0, input.limit);
+  return {users: page.map(({seq, ...user}) => user), next_cursor: rows.length > input.limit ? page[page.length - 1]!.seq : null};
 }

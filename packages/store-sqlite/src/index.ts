@@ -372,6 +372,10 @@ export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditSto
     return trialOrders.query(this.db, query);
   }
 
+  queryBillingTrialSignupUsers(query: TrialOrderQuery) {
+    return trialOrders.signupUsers(this.db, query);
+  }
+
   applyBillingEntitlementEvent(
     input: ApplyBillingEntitlementEventInput
   ): ApplyBillingEntitlementEventResult {

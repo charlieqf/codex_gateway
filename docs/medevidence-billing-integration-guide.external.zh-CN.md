@@ -290,6 +290,8 @@ Content-Type: application/json
 
 ### 小店试用订单登记、激活与查询
 
+小店后端可直接使用[调用示例、查单与运营指引](./outbox/medevidence-shop-trial-api.zh-CN.md)。
+
 商家后台确认付款后调用 `POST /gateway/admin/billing/v1/trial-orders`，使用第 2 节的服务端鉴权。Gateway 持久登记订单及收件手机号的匹配标识，返回 HTTP 200 和 `status=pending`。登记时不创建 Subject、登录身份或模型 Key，不调用上游开户，也不开始计算试用期。
 
 ```json

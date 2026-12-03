@@ -214,6 +214,35 @@ describe("shop trial orders", () => {
     expect((await post(f, {duration: "1m"})).json().period_end).toBe("2028-02-28T18:15:00.000Z");
   });
 
+  it("lists distinct shop signups, preserving order counts and excluding existing recipients", async () => {
+    const f = fixture();
+    const lookup = (payload: Record<string, unknown>) => f.app.inject({method: "POST", url: url + "/users/query", headers, payload});
+    await post(f);
+    await post(f, {order_id: "another-order"});
+    const first = (await f.create("first", "first-signup", order.phone)).json().subject.id;
+    await post(f, {order_id: "another-user", phone: "13900139000"});
+    f.createUser.mockResolvedValueOnce({status: "created", user: {id: "v2_second_user"},
+      key: {id: "v2_second_key", key: "second-integration-test-key", keyPrefix: "second-test"}});
+    const second = (await f.create("second", "second-signup", "13900139000")).json().subject.id;
+    const oldPhone = "13700137000";
+    f.seed("existing-subject", oldPhone);
+    await post(f, {order_id: "existing-order", phone: oldPhone});
+    await f.resolve("existing", oldPhone);
+    const page = (await lookup({limit: 1})).json();
+    expect(page.users).toHaveLength(1);
+    expect(page.users[0]).toMatchObject({subject_id: second, subject_state: "active"});
+    const last = (await lookup({limit: 1, cursor: page.next_cursor})).json();
+    expect(last).toMatchObject({users: [{subject_id: first, phone_tail: "8000", linked_orders: 2, applied_orders: 2}], next_cursor: null});
+    expect((await lookup({phone: "+86" + order.phone})).json().users).toEqual(last.users);
+    expect((await lookup({subject_id: "existing-subject"})).json().users).toEqual([]);
+    expect((await lookup({order_id: "another-order"})).statusCode).toBe(400);
+    expect((await f.app.inject({method:"POST", url:url+"/users/query", payload:{}})).statusCode).toBe(401);
+    const shell = await f.app.inject({url: url + "-ui"});
+    expect(shell.statusCode).toBe(200);
+    expect(shell.headers["content-security-policy"]).toContain("connect-src 'self'");
+    expect(shell.body).not.toContain(first);
+  });
+
   it("shares the existing phone account, meters its trial day and keeps other balances independent", async () => {
     const f = fixture();
     const old = f.seed();

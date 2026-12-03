@@ -65,6 +65,10 @@ export interface TrialOrderList {
   next_cursor: number | null;
   summary: {orders: number; phones: number; pending: number; applied: number; conflict: number; signup_users: number};
 }
+export interface TrialSignupUserPage {
+  users: {subject_id: string; subject_state: Subject["state"]; phone_tail: string | null; signup_at: string; linked_orders: number; applied_orders: number}[];
+  next_cursor: number | null;
+}
 export type BillingUsageGroupBy = "day" | "month" | "none" | "model";
 export type BillingSubjectLifecycleEventType =
   | "create_subject"
@@ -278,6 +282,7 @@ export interface DisableBillingSubjectResult extends BillingSubjectDetails {
 export interface BillingAdminStore extends TokenCreditStore {
   registerBillingTrialOrder(order: BillingTrialOrder, phoneHash: string, phoneTail: string, now: Date): TrialOrderRecord & {idempotent_replay: boolean};
   queryBillingTrialOrders(query: TrialOrderQuery): TrialOrderList;
+  queryBillingTrialSignupUsers(query: TrialOrderQuery): TrialSignupUserPage;
   /** Internal issuance fence; normalize only contact labels, never expiry/rate or login state. */
   inspectBillingIssuance(input: BillingIssuanceInspection): { upstreamUserId: string; upstreamKeyId: string };
   recordBillingProvisioningAttempt(identity: {provider: string; externalUserId: string}, now?: Date): void;

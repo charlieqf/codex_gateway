@@ -92,6 +92,7 @@ import { markGatewayError } from "./http/observation.js";
 import { registerBillingTokenCreditRoutes } from "./billing-token-credits.js";
 import { periodsForExport } from "./token-ranking-data.js";
 import { rankingPage } from "./token-ranking-page.js";
+import { shopTrialPage } from "./shop-trial-page.js";
 
 export const billingAdminTokenEnvName = "GATEWAY_BILLING_ADMIN_TOKEN";
 export const billingAdminNextTokenEnvName = "GATEWAY_BILLING_ADMIN_TOKEN_NEXT";
@@ -217,6 +218,24 @@ export function registerBillingAdminRoutes(
     try {
       const receipt = registerTrialOrder(options, request.body);
       return billingSecurityHeaders(reply).send(receipt);
+    } catch (error) {
+      return sendBillingError(request, reply, toBillingGatewayError(error));
+    }
+  });
+  app.get("/gateway/admin/billing/v1/trial-orders-ui", billingRouteOptions(), async (request, reply) => {
+    if (!isBillingAdminAuthConfigured(options) || !options.billingStore) {
+      return sendBillingError(request, reply, serviceUnavailable("Billing store is not configured."));
+    }
+    return billingPageSecurityHeaders(reply).type("text/html; charset=utf-8").send(shopTrialPage);
+  });
+  app.post("/gateway/admin/billing/v1/trial-orders/users/query", billingRouteOptions(), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    try {
+      if (!options.billingStore) throw serviceUnavailable("Billing store is not configured.");
+      const filters = trialOrderQuery(options, request.body);
+      if (filters.status || filters.orderId) throw invalidRequest("User lookup supports phone and subject_id filters.");
+      return billingSecurityHeaders(reply).send(options.billingStore.queryBillingTrialSignupUsers(filters));
     } catch (error) {
       return sendBillingError(request, reply, toBillingGatewayError(error));
     }
@@ -2157,6 +2176,7 @@ function renderBillingUsagePage(input: { publicModels: BillingPublicModel[] }): 
   <header>
     <h1>Billing Usage</h1>
     <a href="/gateway/admin/billing/v1/token-ranking-ui" style="color:inherit">万怡 Token 排行导出</a>
+    <a href="/gateway/admin/billing/v1/trial-orders-ui" style="color:inherit">小店试用统计</a>
     <label class="token">Billing token
       <input id="token" type="password" autocomplete="off" placeholder="Paste billing admin token">
     </label>
