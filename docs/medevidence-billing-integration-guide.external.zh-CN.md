@@ -49,7 +49,7 @@ Content-Type: application/json
 
 ### 3.1 幂等
 
-所有写接口必须传 `Idempotency-Key` header。
+开户、轮换、停用和权益事件须传 `Idempotency-Key`。小店试用接口直接使用请求体中的订单号实现幂等。
 
 推荐格式：
 
@@ -116,7 +116,7 @@ Content-Type: application/json
 
 ## 4. Subject 开户 API（P0）
 
-收费团队在注册、试用开通或首次购买前调用本接口创建 MedEvidence subject。
+收费团队可在注册或首次购买前调用本接口创建 MedEvidence subject。小店订单先按第 5 节登记。首次短信验证成功后，身份后端通过本节的接口开户并激活订单。
 
 ### 4.0 可选的手机号账户关联（2026-09-09 新增）
 
@@ -287,6 +287,53 @@ Content-Type: application/json
 - 历史 usage 和账务记录保留，用于对账和合规。
 
 ## 5. 套餐与权益 API（P0）
+
+### 小店试用订单登记、激活与查询
+
+商家后台确认付款后调用 `POST /gateway/admin/billing/v1/trial-orders`，使用第 2 节的服务端鉴权。Gateway 持久登记订单及收件手机号的匹配标识，返回 HTTP 200 和 `status=pending`。登记时不创建 Subject、登录身份或模型 Key，不调用上游开户，也不开始计算试用期。
+
+```json
+{
+  "order_id": "wxshop-20261204-001",
+  "phone": "13800138000",
+  "duration": "1w",
+  "daily_tokens": 100000
+}
+```
+
+| 字段 | 约定 |
+| --- | --- |
+| `order_id` | 小店渠道唯一订单号，1 至 128 个 ASCII 字符，支持字母、数字和 `._:-`。每笔订单对应一个手机号。 |
+| `phone` | 中国大陆手机号，支持 11 位或带 `+86`。使用用户实际登录时要验证的号码。 |
+| `duration` | `1w` 为 7 天，`1m`、`3m` 为 1、3 个日历月。按北京时间保留生效时刻，目标月没有对应日期时取月末。 |
+| `daily_tokens` | 正安全整数。额度固定在该笔试用权益上，每天北京时间 08:00 刷新，未用额度不结转。 |
+
+**身份后端对接。** 用户在 MedEvidence 客户端完成正常短信验证后，身份后端通过既有受认证接口传入已验证手机号和自己的稳定用户 ID。首次开户可直接 `POST /subjects` 带 `phone`，也可先 `POST /subjects/resolve` 再开户。Gateway 在同一数据库事务中创建账号、登记登录身份并发放匹配订单的权益。新账号有试用订单时只发试用权益，无订单时沿用默认注册权益。公开的客户端手机号登录接口不领取待激活订单。
+
+已有账号在短信验证成功后调用 `POST /subjects/resolve` 即可领取后来登记的订单，保留原账号、Key、已发额度和用量。重放历史开户请求只返回原开户结果。身份后端须在已有账号的短信登录成功时发出关联通知，Gateway 无法感知只发生在外部的短信登录。
+
+| 订单状态 | 含义 |
+| --- | --- |
+| `pending` | 已登记，等待匹配的短信开户或关联通知。`subject_id`、`entitlement_id`、生效和到期时间均为空。 |
+| `applied` | 已发放到 `subject_id`。首笔从激活时开始，同档复购按登记顺序从前一期期末顺延。每笔保留自己的 `entitlement_id`、`period_start`、`period_end`，生效区间为左闭右开。 |
+| `conflict` | 已匹配账号，其他有效套餐、暂停套餐或不同日额度的试用与本单冲突。保留原权益，该订单留待运营核对。 |
+
+同单同参数重发返回当前订单状态和 `idempotent_replay=true`；同单改手机号、时长或额度返回 `409 idempotency_conflict`。重复的身份通知不会重复发放。试用开放聊天和工具调用。试用用户可沿用原 `subject_id` 通过支付后端购买月付、年付等套餐。主动立即升级使用 `purchase` 和 `replace_current=true`，如需同时取消已排期的权益则明确传 `replace_scheduled=true`。试用订单的来源记录会继续保留。
+
+**管理与统计。** 商家后台使用相同鉴权调用 `POST /gateway/admin/billing/v1/trial-orders/query`。请求体 `{}` 返回最近 50 笔和全渠道统计。可组合使用 `phone`、`order_id`、`subject_id`、`status` 筛选，`limit` 为 1–200，下一页将响应的 `next_cursor` 作为 `cursor` 传回。手机号在请求体内做精确匹配，列表仅回显尾号。
+
+```json
+{"status": "pending", "limit": 20}
+```
+
+`orders` 每行包含订单号、手机号尾号、时长、日额度、状态、登记和处理时间，以及匹配后的账号和权益信息。`activation_context` 的 `signup` 表示首次短信开户时处理，`existing` 表示已有账号在短信关联时处理。`summary` 按当前筛选条件统计全部匹配记录，不受分页影响：
+
+| 字段 | 统计口径 |
+| --- | --- |
+| `orders`、`phones` | 订单总数、已知收件手机号去重数；同一手机号购买多笔只计一人。 |
+| `pending`、`applied`、`conflict` | 待激活、已发放和冲突的订单数。已发放包含后来已到期或被其他套餐替换的历史订单。 |
+| `signup_users` | 在首次开户时获得小店试用的去重账号数，用于与已有用户复购区分。 |
+
 
 ### 5.1 列出可售套餐
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { runInTransaction } from "./sql.js";
 import { reverseProvisionalSettlement, type SettlementAllocation } from "./token-settlements.js";
-import { activeFreeAllowance, isFreeAllowance, isRetailPaidPlan } from "./free-allowance.js";
+import { activeFreeAllowance, isFreeAllowance, isRetailPaidPlan, trialPlanId } from "./free-allowance.js";
 import { get as getEntitlement } from "./entitlement-queries.js";
 import { findWallet as findCreditWallet, settleChargeInTransaction } from "./token-credits.js";
 import {
@@ -748,6 +748,12 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
           reservationId: row.id, requestId: row.request_id, subjectId: row.subject_id,
           tokens: creditTokens, phase: correcting ? "correction" : "initial", now
         });
+      } else if (primary?.planId === trialPlanId && primary.policySnapshot.tokensPerDay !== null) {
+        // The provider can return more tokens than were reserved. Keep the full observed
+        // usage above, but allocate at most the purchased allowance to this trial day.
+        const used = this.windowUsed(row.subject_id, primary.id, "day", row.day_window_start);
+        const remaining = Math.max(0, primary.policySnapshot.tokensPerDay - used);
+        if (paidUsage.totalTokens > remaining) paidUsage = portionOfUsage(paidUsage, remaining);
       }
       this.db.prepare("UPDATE token_reservations SET final_free_tokens = ?, final_paid_tokens = ?, final_credit_tokens = ? WHERE id = ?")
         .run(primary && isFreeAllowance(primary) ? charged.totalTokens - creditTokens : freeTokens,

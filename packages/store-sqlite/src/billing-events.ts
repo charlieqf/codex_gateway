@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   GatewayError,
+  billingTrialProvider,
+  minimumTokensPerMinute,
+  type BillingTrialOrder,
+  type TrialDuration,
   type AccessCredentialRecord,
   type ApplyBillingEntitlementEventInput,
   type ApplyBillingEntitlementEventResult,
@@ -30,12 +34,84 @@ import * as plansStore from "./plans.js";
 import * as requestEvents from "./request-events.js";
 import { rowToEntitlement } from "./row-mappers.js";
 import * as subjectsStore from "./subjects.js";
-import { activeFreeAllowance, recoverReplacedFreeAllowance, freePlanSql, isFreeAllowance, isRetailPaidPlan } from "./free-allowance.js";
+import { activeFreeAllowance, recoverReplacedFreeAllowance, freePlanSql, isFreeAllowance, isRetailPaidPlan, trialPlanId } from "./free-allowance.js";
 import { activeForSubjectInTransaction } from "./entitlement-transitions.js";
 import { runInTransaction } from "./sql.js";
 
 const billingEventColumns =
   "id, idempotency_key, payload_hash, provider, external_order_id, external_event_id, event_type, apply_mode, subject_id, plan_id, entitlement_id, status, amount_minor, currency, period_kind, period_start, period_end, applied_at, error_message, metadata_json, created_at";
+
+function trialOrderKey(orderId: string): string {
+  return `${billingTrialProvider}:order:${orderId}`;
+}
+
+/** The verified identity link or new subject and its trial grants commit in the same transaction. */
+export function activatePendingTrials(db: DatabaseSync, phoneHash: string, subjectId: string, context: "signup" | "existing", now: Date): number {
+  const orders = db.prepare(`SELECT order_id AS orderId, payload_hash AS payloadHash, duration, daily_tokens AS dailyTokens
+    FROM billing_trial_orders WHERE phone_hash=? AND status='pending' ORDER BY rowid`).all(phoneHash) as unknown as BillingTrialOrder[];
+  if (!orders.length) return 0;
+  activeForSubjectInTransaction(db, subjectId, now);
+  const setStatus = db.prepare("UPDATE billing_trial_orders SET status=?, subject_id=?, activation_context=?, processed_at=? WHERE order_id=?");
+  let applied = 0;
+  for (const order of orders) {
+    const input: ApplyBillingEntitlementEventInput = {
+      idempotencyKey: trialOrderKey(order.orderId), payloadHash: order.payloadHash,
+      provider: billingTrialProvider, externalOrderId: order.orderId, subjectId, now,
+      eventType: "purchase", applyMode: "apply", periodKind: "one_off",
+      metadata: {duration: order.duration, daily_tokens: order.dailyTokens}
+    };
+    try {
+      prepareTrialPeriod(db, input, order, now);
+      preflight(db, input, now, true);
+    } catch (error) {
+      if (!(error instanceof GatewayError && error.code === "entitlement_already_active")) throw error;
+      setStatus.run("conflict", subjectId, context, now.toISOString(), order.orderId);
+      continue;
+    }
+    const existing = getByIdempotencyKey(db, input.idempotencyKey);
+    if (existing) assertPayloadMatches(existing, order.payloadHash);
+    const event = existing ?? insertInitialEvent(db, input, now);
+    const grant = applyEntitlementChange(db, input, event.id, now, order.dailyTokens);
+    updateEventApplied(db, event.id, grant.entitlement, grant.plan, input.eventType, now);
+    setStatus.run("applied", subjectId, context, now.toISOString(), order.orderId);
+    applied++;
+  }
+  return applied;
+}
+
+// The shop sells calendar months in China. Clamp the day before converting back to UTC.
+function trialPeriodEnd(start: Date, duration: TrialDuration): Date {
+  if (duration === "1w") return new Date(start.getTime() + 7 * 86_400_000);
+  const chinaOffset = 8 * 3_600_000;
+  const local = new Date(start.getTime() + chinaOffset);
+  const day = local.getUTCDate();
+  local.setUTCMonth(local.getUTCMonth() + (duration === "1m" ? 1 : 3) + 1, 0);
+  local.setUTCDate(Math.min(day, local.getUTCDate()));
+  return new Date(local.getTime() - chinaOffset);
+}
+
+function prepareTrialPeriod(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, order: BillingTrialOrder, now: Date) {
+  const current = activeAndMaybePausedEntitlements(db, input.subjectId, true).filter(entitlement => !isFreeAllowance(entitlement));
+  const scheduled = scheduledEntitlements(db, input.subjectId);
+  const queue = [...current, ...scheduled];
+  if (queue.some(entitlement => entitlement.planId !== trialPlanId || entitlement.state === "paused" ||
+      !entitlement.periodEnd || entitlement.policySnapshot.tokensPerDay !== order.dailyTokens)) {
+    throw new GatewayError({code: "entitlement_already_active", httpStatus: 409,
+      message: "An existing entitlement conflicts with this trial order."});
+  }
+  // The template grants no daily capacity of its own. Each order supplies the entitlement's snapshot.
+  if (!plansStore.get(db, trialPlanId)) plansStore.create(db, {
+    id: trialPlanId, displayName: "Shop trial", scopeAllowlist: ["code"], now,
+    policy: {tokensPerDay: 0, tokensPerMinute: minimumTokensPerMinute, tokensPerMonth: null,
+      tokensTotal: null, maxPromptTokensPerRequest: null, maxTotalTokensPerRequest: null,
+      reserveTokensPerRequest: 0, missingUsageCharge: "estimate"}
+  });
+  const start = queue.at(-1)?.periodEnd ?? now;
+  input.planId = trialPlanId;
+  input.eventType = current.length ? "renew" : "purchase";
+  input.periodStart = start;
+  input.periodEnd = trialPeriodEnd(start, order.duration);
+}
 
 export function apply(
   db: DatabaseSync,
@@ -69,7 +145,7 @@ export function apply(
       activeForSubjectInTransaction(db, input.subjectId, now);
     }
     // Validate under the same write lock as insertion and Free preservation.
-    preflight(db, input, now);
+    preflight(db, input, now, false);
     const row = lockedExisting ?? insertInitialEvent(db, input, now);
     if (input.applyMode === "log_only") {
       updateEventIgnored(db, row.id);
@@ -83,8 +159,7 @@ export function apply(
     db.exec("SAVEPOINT billing_apply");
     try {
       const applied = applyEntitlementChange(db, input, row.id, now);
-      db.exec("RELEASE billing_apply");
-      updateEventApplied(db, row.id, applied.entitlement, applied.plan, now);
+      updateEventApplied(db, row.id, applied.entitlement, applied.plan, input.eventType, now);
       const updated = mustGetBillingEvent(db, row.id);
       const result = buildApplyResult(
         db,
@@ -93,6 +168,7 @@ export function apply(
         applied.entitlement,
         applied.cancelledEntitlementIds
       );
+      db.exec("RELEASE billing_apply");
       db.exec("COMMIT");
       finished = true;
       return result;
@@ -250,7 +326,7 @@ export function reportUsage(
   };
 }
 
-function preflight(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, now: Date): void {
+function preflight(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, now: Date, appendTrial: boolean): void {
   assertSubjectExists(db, input.subjectId);
   if (input.eventType === "notice" && input.applyMode !== "log_only") {
     throw new GatewayError({
@@ -265,8 +341,9 @@ function preflight(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, n
 
   if (input.eventType === "purchase" || input.eventType === "renew") {
     const plan = assertPlanActive(db, required(input.planId, "plan_id"));
+    if (plan.id === trialPlanId && !appendTrial) throw invalidTransition("Use trial-orders to purchase or renew a trial.");
     const period = normalizePeriod(input, now);
-    assertActiveCredentialScopesAllowed(db, input.subjectId, plan.scopeAllowlist, now);
+    assertActiveCredentialScopesAllowed(db, input.subjectId, plan.scopeAllowlist, now, appendTrial);
     const active = activeEntitlement(db, input.subjectId, now);
     const paused = latestEntitlementByState(db, input.subjectId, "paused");
     const scheduled = scheduledEntitlements(db, input.subjectId);
@@ -281,7 +358,7 @@ function preflight(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, n
           httpStatus: 409
         });
       }
-      if (scheduled.length > 0 && !input.replaceScheduled) {
+      if (scheduled.length > 0 && !input.replaceScheduled && !appendTrial) {
         throw invalidTransition("Subject already has a scheduled entitlement.");
       }
       return;
@@ -300,7 +377,7 @@ function preflight(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, n
     if (!input.replaceCurrent && period.start.getTime() < active.periodEnd.getTime()) {
       throw invalidTransition("Renewal period overlaps the current entitlement.");
     }
-    if (scheduled.length > 0 && !input.replaceScheduled) {
+    if (scheduled.length > 0 && !input.replaceScheduled && !appendTrial) {
       throw invalidTransition("Subject already has a scheduled entitlement.");
     }
     return;
@@ -322,7 +399,8 @@ function applyEntitlementChange(
   db: DatabaseSync,
   input: ApplyBillingEntitlementEventInput,
   billingEventId: string,
-  now: Date
+  now: Date,
+  trialDailyTokens?: number
 ): { entitlement: Entitlement; plan: Plan | null; cancelledEntitlementIds: string[] } {
   if (input.eventType === "purchase" || input.eventType === "renew") {
     const plan = assertPlanActive(db, required(input.planId, "plan_id"));
@@ -355,8 +433,8 @@ function applyEntitlementChange(
       );
     }
 
-    const entitlement = insertEntitlementFromPlan(db, plan, input, period, now);
-    if (isRetailPaidPlan(plan.id)) recoverReplacedFreeAllowance(db, input.subjectId, now);
+    const entitlement = insertEntitlementFromPlan(db, plan, input, period, now, trialDailyTokens);
+    if (isRetailPaidPlan(plan.id) && plan.id !== trialPlanId) recoverReplacedFreeAllowance(db, input.subjectId, now);
     const credentialExtensions = isRetailPaidPlan(plan.id) && period.end
       ? extendCurrentDesktopCredentialCoverage(db, input.subjectId, period.end, now)
       : [];
@@ -432,11 +510,13 @@ function updateEventApplied(
   id: string,
   entitlement: Entitlement,
   plan: Plan | null,
+  eventType: BillingEventRecord["eventType"],
   now: Date
 ): void {
   db.prepare(
     `UPDATE billing_events
      SET status = 'applied',
+         subject_id = ?, event_type = ?,
          entitlement_id = ?,
          plan_id = ?,
          period_kind = ?,
@@ -446,6 +526,7 @@ function updateEventApplied(
          error_message = NULL
      WHERE id = ?`
   ).run(
+    entitlement.subjectId, eventType,
     entitlement.id,
     plan?.id ?? entitlement.planId,
     entitlement.periodKind,
@@ -505,13 +586,14 @@ function insertEntitlementFromPlan(
   plan: Plan,
   input: ApplyBillingEntitlementEventInput,
   period: { kind: PeriodKind; start: Date; end: Date | null },
-  now: Date
+  now: Date,
+  trialDailyTokens?: number
 ): Entitlement {
   const entitlement: Entitlement = {
     id: `ent_${randomUUID().replaceAll("-", "")}`,
     subjectId: input.subjectId,
     planId: plan.id,
-    policySnapshot: plan.policy,
+    policySnapshot: trialDailyTokens === undefined ? plan.policy : { ...plan.policy, tokensPerDay: trialDailyTokens },
     featurePolicySnapshot: plan.featurePolicy,
     scopeAllowlist: plan.scopeAllowlist,
     periodKind: period.kind,
@@ -661,7 +743,8 @@ function assertActiveCredentialScopesAllowed(
   db: DatabaseSync,
   subjectId: string,
   scopeAllowlist: string[],
-  now: Date
+  now: Date,
+  trialOrder: boolean
 ): void {
   const rows = db
     .prepare(
@@ -674,6 +757,8 @@ function assertActiveCredentialScopesAllowed(
     .all(subjectId, now.toISOString()) as Array<Pick<AccessCredentialRecord, "prefix" | "scope">>;
   const disallowed = rows.filter((row) => !scopeAllowlist.includes(row.scope));
   if (disallowed.length > 0) {
+    if (trialOrder) throw new GatewayError({code: "entitlement_already_active", httpStatus: 409,
+      message: "An existing credential requires a scope outside the trial plan."});
     throw invalidTransition(
       `Active credential scopes are not allowed by plan: ${disallowed
         .map((row) => row.prefix)

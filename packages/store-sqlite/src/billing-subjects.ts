@@ -31,6 +31,7 @@ import { runInTransaction } from "./sql.js";
 import * as subjectsStore from "./subjects.js";
 import * as externalIdentities from "./external-identities.js";
 import * as entitlements from "./entitlements.js";
+import { activatePendingTrials } from "./billing-events.js";
 import * as plans from "./plans.js";
 import * as phoneAuth from "./phone-auth.js";
 import * as unifiedClientKeys from "./unified-client-keys.js";
@@ -113,14 +114,14 @@ export function create(
           input.phoneSignup.unifiedKeyId !== input.unifiedClientKey.id) {
         throw new GatewayError({ code: "identity_conflict", message: "Phone signup does not match the created subject.", httpStatus: 409 });
       }
-      // Public signup gets the default Free allowance. Internal paid/trial
-      // issuance still enrolls the phone atomically, but grants its selected
-      // plan in the following workflow step.
-      if (input.phoneSignupGrantDefaultEntitlement !== false) {
+      const activated = input.smsVerifiedSignup
+        ? activatePendingTrials(db, input.phoneSignup.phoneHash, subject.id, "signup", now)
+        : 0;
+      if (!activated && input.phoneSignupGrantDefaultEntitlement !== false) {
         if (!plans.get(db, phoneSignupFreePlanId)) plans.create(db, phoneSignupFreePlan(now));
         entitlements.grantInTransaction(db, {
           subjectId: subject.id, planId: phoneSignupFreePlanId, periodKind: "unlimited",
-          notes: "Automatic phone signup: daily free token allowance (UTC).", now
+          notes: "Automatic phone signup: default free allowance.", now
         }, {
           getPlan: id => plans.get(db, id),
           listAccessCredentials: filter => accessCredentials.list(db, filter)

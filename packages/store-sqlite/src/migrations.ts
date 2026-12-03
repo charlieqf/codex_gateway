@@ -1259,6 +1259,30 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
          AND EXISTS (SELECT 1 FROM json_each(allowed_public_models_json) WHERE value = 'goldencode-local');
     `, logger);
   }
+  if (tableExists(db, "billing_events")) applyMigration(db, 48, `
+    CREATE TABLE billing_trial_orders (
+      order_id TEXT PRIMARY KEY NOT NULL,
+      payload_hash TEXT NOT NULL
+    );
+  `, logger);
+  if (tableExists(db, "billing_trial_orders")) applyMigration(db, 49, `
+    ALTER TABLE billing_trial_orders ADD COLUMN phone_hash TEXT;
+    ALTER TABLE billing_trial_orders ADD COLUMN phone_tail TEXT;
+    ALTER TABLE billing_trial_orders ADD COLUMN subject_id TEXT REFERENCES subjects(id);
+    ALTER TABLE billing_trial_orders ADD COLUMN registered_at TEXT;
+    ALTER TABLE billing_trial_orders ADD COLUMN processed_at TEXT;
+    ALTER TABLE billing_trial_orders ADD COLUMN activation_context TEXT CHECK(activation_context IN ('signup','existing'));
+    ALTER TABLE billing_trial_orders ADD COLUMN duration TEXT CHECK(duration IN ('1w','1m','3m'));
+    ALTER TABLE billing_trial_orders ADD COLUMN daily_tokens INTEGER CHECK(daily_tokens > 0);
+    ALTER TABLE billing_trial_orders ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'
+      CHECK(status IN ('pending','applied','conflict'));
+    UPDATE billing_trial_orders AS o SET status='applied', subject_id=e.subject_id,
+      duration=json_extract(e.metadata_json,'$.duration'), daily_tokens=json_extract(e.metadata_json,'$.daily_tokens'),
+      registered_at=e.created_at, processed_at=e.applied_at
+      FROM billing_events e WHERE e.idempotency_key='shop_trial:order:' || o.order_id AND e.status='applied';
+    CREATE INDEX idx_trial_orders_pending_phone ON billing_trial_orders(phone_hash) WHERE status='pending';
+    CREATE INDEX idx_trial_orders_subject ON billing_trial_orders(subject_id);
+  `, logger);
 }
 
 export function migrateClientEventsSchema(db: DatabaseSync): void {

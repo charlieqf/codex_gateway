@@ -22,6 +22,8 @@ export interface ResolveExternalSubjectOptions {
   /** Manual issuance must never link or enroll an existing account. */
   createOnly?: boolean;
   phoneHash?: string;
+  /** Set only by the configured identity backend's verified-phone route. */
+  smsVerified?: boolean;
   /** Synchronous, read-only preparation under the association transaction's lock. */
   prepareLinkedPhoneIdentity?: (subject: Subject) => EnrollExistingPhoneAuthIdentityInput;
 }

@@ -82,6 +82,184 @@ function fixture() {
   return { app, store, createUser, disableUser, routeOptions, resolve, create, seed, pay, phoneAuth };
 }
 
+describe("shop trial orders", () => {
+  const url = "/gateway/admin/billing/v1/trial-orders";
+  const headers = {authorization: `Bearer ${adminToken}`};
+  const order = {order_id: "wx-101", phone: "13800138000", duration: "1w", daily_tokens: 100};
+  const post = (f: ReturnType<typeof fixture>, changes: Record<string, unknown> = {}) =>
+    f.app.inject({method: "POST", url, headers, payload: {...order, ...changes}});
+
+  const query = (f: ReturnType<typeof fixture>, payload: Record<string, unknown> = {}) =>
+    f.app.inject({method: "POST", url: url + "/query", headers, payload});
+
+  it("records an order without provisioning and activates it only in verified phone signup", async () => {
+    const f = fixture();
+    const registered = await post(f);
+    expect(registered.statusCode).toBe(200);
+    expect(registered.json()).toMatchObject({status: "pending", subject_id: null, entitlement_id: null,
+      period_start: null, period_end: null, phone_tail: "8000", idempotent_replay: false});
+    expect(f.createUser).not.toHaveBeenCalled();
+    expect(f.store.listSubjects()).toHaveLength(0);
+    expect(f.store.listUnifiedClientKeys()).toHaveLength(0);
+    expect(f.store.getPhoneAuthIdentityByPhoneHash(f.phoneAuth.phoneHash(order.phone))).toBeNull();
+    expect(() => f.phoneAuth.login({phone: order.phone, deviceId: "desktop", requestId: "before-sms"}))
+      .toThrow(expect.objectContaining({code: "phone_not_registered"}));
+    expect((await post(f, {phone: "+86" + order.phone})).json().idempotent_replay).toBe(true);
+    for (const change of [{phone: "13900139000"}, {duration: "1m"}, {daily_tokens: 101}]) {
+      expect((await post(f, change)).statusCode).toBe(409);
+    }
+
+    const activated = new Date("2026-09-11T04:15:00Z");
+    f.routeOptions.now = () => activated;
+    expect((await f.resolve("sms-user")).json().status).toBe("create_ready");
+    expect((await post(f)).json().status).toBe("pending");
+    const signup = await f.create("sms-user"); // Verified phone from the identity backend's resolve.
+    expect(signup.statusCode).toBe(200);
+    const id = signup.json().subject.id;
+    const receipt = (await post(f)).json();
+    expect(receipt).toMatchObject({status: "applied", subject_id: id, activation_context: "signup",
+      period_start: activated.toISOString(), period_end: "2026-09-18T04:15:00.000Z", daily_tokens: 100});
+    expect(f.store.listEntitlements({subjectId: id}).map(e => e.policySnapshot.tokensPerDay)).toEqual([100]);
+    expect(f.store.getSubject(id)?.externalProvider).toBe(provider);
+    expect((await f.create("sms-user")).json().idempotent_replay).toBe(true);
+    expect((await f.resolve("sms-user")).json().status).toBe("linked");
+    expect(f.store.listBillingEvents().events).toHaveLength(1);
+    expect(f.store.entitlementAccessForSubject(id, new Date(receipt.period_end)).status).toBe("expired");
+  });
+
+  it("keeps failed activation pending and rolls back the new subject, identity and default allowance", async () => {
+    const f = fixture();
+    await post(f);
+    f.store.database.exec("CREATE TEMP TRIGGER fail_activation BEFORE INSERT ON billing_events BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+    expect((await f.create("buyer", "verified-signup", order.phone)).statusCode).toBe(503);
+    expect(f.store.listSubjects()).toHaveLength(0);
+    expect(f.store.listUnifiedClientKeys()).toHaveLength(0);
+    expect(f.store.listEntitlements({})).toHaveLength(0);
+    expect((await post(f)).json().status).toBe("pending");
+    f.store.database.exec("DROP TRIGGER fail_activation");
+    expect((await f.create("buyer", "verified-signup", order.phone)).statusCode).toBe(200);
+    expect((await post(f)).json().activation_context).toBe("signup");
+    expect(f.store.listEntitlements({})).toHaveLength(1);
+    expect(f.createUser.mock.calls[0]).toMatchObject([{idempotencyKey: (f.createUser.mock.calls[1]![0] as {idempotencyKey: string}).idempotencyKey}]);
+  });
+
+  it("tracks distinct recipients, signup attribution and conflicts; paginates without changing statistics", async () => {
+    const f = fixture();
+    await Promise.all([post(f), post(f)]);
+    await post(f, {order_id: "wx-102", duration: "3m"});
+    await post(f, {order_id: "wx-103", daily_tokens: 999});
+    await post(f, {order_id: "wx-104", phone: "13900139000"});
+    const start = new Date("2028-01-30T18:15:00Z"); // Jan 31 in China
+    f.routeOptions.now = () => start;
+    const id = (await f.create("buyer", "buyer:create", order.phone)).json().subject.id;
+    const page = (await query(f, {limit: 2})).json();
+    expect(page.summary).toEqual({orders: 4, phones: 2, pending: 1, applied: 2, conflict: 1, signup_users: 1});
+    const rest = (await query(f, {limit: 2, cursor: page.next_cursor})).json();
+    expect(rest.summary).toEqual(page.summary);
+    expect([...page.orders, ...rest.orders].map(r => r.order_id)).toEqual(["wx-104", "wx-103", "wx-102", "wx-101"]);
+    const activated = (await query(f, {phone: "+86"+order.phone, subject_id: id, status: "applied"})).json();
+    expect(activated.orders.map((r: {order_id: string}) => r.order_id)).toEqual(["wx-102", "wx-101"]);
+    expect(activated.orders[0].period_start).toBe(activated.orders[1].period_end);
+    expect(activated.orders[0].period_end).toBe("2028-05-06T18:15:00.000Z");
+    expect(JSON.stringify(page)).not.toContain(order.phone);
+    expect((await f.app.inject({method: "POST", url: url+"/query", payload: {}})).statusCode).toBe(401);
+  });
+
+  it("upgrades through the regular payment backend with the same subject and key, retaining shop history", async () => {
+    const f = fixture();
+    await post(f);
+    const signup = (await f.create("paid-user", "regular-signup", order.phone)).json();
+    const subjectId = signup.subject.id;
+    const before = await f.app.inject({url: `/gateway/admin/billing/v1/users/${subjectId}/entitlements`, headers});
+    expect(before.json().current.token_policy.tokens_per_day).toBe(100);
+    expect(() => f.store.grantEntitlement({subjectId, planId: before.json().current.plan_id, periodKind: "unlimited",
+      replace: true, now})).toThrow("registered order");
+    const monthly = f.store.getPlan("plan_test")!;
+    f.store.createPlan({...monthly, id: "plan_paid_monthly_v1", displayName: "Monthly", now});
+    const purchase = {method: "POST" as const, url: "/gateway/admin/billing/v1/entitlement-events",
+      headers: {...headers, "idempotency-key": "payment-upgrade"},
+      payload: {provider, external_order_id: "paid-01", subject_id: subjectId, event_type: "purchase", period_kind: "monthly",
+        plan_id: "plan_paid_monthly_v1", period_start: now.toISOString(), period_end: "2026-10-09T00:00:00Z"}};
+    expect((await f.app.inject(purchase)).statusCode).toBe(409);
+    const paid = await f.app.inject({...purchase, payload: {...purchase.payload, replace_current: true}});
+    expect(paid.statusCode).toBe(200);
+    const original = (await query(f, {subject_id: subjectId})).json().orders[0];
+    expect(f.store.getEntitlement(original.entitlement_id)?.state).toBe("cancelled");
+    expect(original.activation_context).toBe("signup");
+    const login = f.phoneAuth.login({phone: order.phone, deviceId: "desktop", requestId: "after-payment"});
+    expect(f.phoneAuth.bootstrap(login.response.access_token).response.unified_key.key).toBe(signup.credential.key);
+    expect(f.store.entitlementAccessForSubject(subjectId, now)).toMatchObject({entitlement: {planId: "plan_paid_monthly_v1"}});
+    expect(f.createUser).toHaveBeenCalledTimes(1);
+    await post(f, {order_id: "conflicting-trial"});
+    expect((await f.resolve("paid-user")).json().status).toBe("linked");
+    expect((await query(f, {order_id: "conflicting-trial"})).json().orders[0]).toMatchObject({status: "conflict", subject_id: subjectId});
+    expect(f.store.getEntitlement(paid.json().entitlement.id)?.state).toBe("active");
+  });
+
+  it("keeps verified linking available when a customer's existing credential needs a different scope", async () => {
+    const f = fixture();
+    const old = f.seed();
+    const medical = issueAccessCredential({subjectId: old.subject.id, label: "Medical", scope: "medical", expiresAt, now});
+    f.store.insertAccessCredential(medical.record);
+    await post(f);
+    expect((await f.resolve("existing-medical")).json().status).toBe("linked");
+    expect((await post(f)).json()).toMatchObject({status: "conflict", subject_id: old.subject.id, entitlement_id: null});
+  });
+
+  it("uses China calendar months, including month-end clamping", async () => {
+    const f = fixture();
+    await post(f, {duration: "1m"});
+    f.routeOptions.now = () => new Date("2028-01-30T18:15:00Z");
+    expect((await f.create("month", "month:create", order.phone)).statusCode).toBe(200);
+    expect((await post(f, {duration: "1m"})).json().period_end).toBe("2028-02-28T18:15:00.000Z");
+  });
+
+  it("shares the existing phone account, meters its trial day and keeps other balances independent", async () => {
+    const f = fixture();
+    const old = f.seed();
+    const template = phoneSignupFreePlan(now);
+    const small = f.store.createPlan({...template, id: "plan_free_once_fixture_v1", policy: {...template.policy, tokensTotal: 10}});
+    const free = f.store.grantEntitlement({subjectId: old.subject.id, planId: small.id, periodKind: "unlimited", now});
+    expect((await post(f)).json().status).toBe("pending");
+    expect((await f.resolve("existing-buyer")).json().status).toBe("linked");
+    const receipt = (await post(f)).json();
+    expect(receipt.subject_id).toBe(old.subject.id);
+    expect(f.createUser).not.toHaveBeenCalled();
+    const trial = f.store.getEntitlement(receipt.entitlement_id)!;
+    const limiter = new SqliteTokenBudgetLimiter({db: f.store.database});
+    const budget = {subjectId: old.subject.id, entitlementId: trial.id, policy: trial.policySnapshot,
+      entitlementPeriodStart: trial.periodStart, entitlementPeriodEnd: trial.periodEnd, now};
+    const acquire = (requestId: string, tokens: number, at = now) => limiter.acquire({...budget, now: at, requestId,
+      credentialId: old.backing.record.id, estimatedPromptTokens: tokens, scope: "code", provider: null, upstreamAccountId: null});
+    const use = await acquire("trial-day", 110);
+    if (!use.ok) throw use.error;
+    await limiter.finalize({reservationId: use.reservationId, usage: {promptTokens: 110, completionTokens: 5, totalTokens: 115}, now});
+    expect(await limiter.getCurrentUsage(budget)).toMatchObject({day: {limit: 100, used: 100},
+      freeAllowance: {entitlementId: free.id, total: {used: 10}}});
+    expect((await post(f)).json().idempotent_replay).toBe(true);
+    expect(await acquire("blocked", 1, new Date("2026-09-09T23:59:59.999Z"))).toMatchObject({ok: false, limitKind: "token_day"});
+    f.store.grantTokenCredits({subjectId: old.subject.id, idempotencyKey: "gift-1", provider: "test", externalEventId: "gift-1",
+      eventType: "gift", tokens: 5, reason: "fixture", now});
+    const extra = await acquire("use-extra", 4);
+    if (!extra.ok) throw extra.error;
+    await limiter.finalize({reservationId: extra.reservationId, usage: {totalTokens: 4, promptTokens: 4, completionTokens: 0}, now});
+    expect(f.store.getTokenCreditWallet(old.subject.id, now).chargedTokens).toBe(4);
+    const next = new Date("2026-09-10T00:00:00Z");
+    expect(await limiter.getCurrentUsage({...budget, now: next})).toMatchObject({day: {used: 0, remaining: 100}});
+    expect((await acquire("new-day", 100, next)).ok).toBe(true);
+  });
+
+  it("requires billing authentication and validates input before creating an account or binding the order", async () => {
+    const f = fixture();
+    expect((await f.app.inject({method: "POST", url, payload: order})).statusCode).toBe(401);
+    for (const changes of [{duration: "2w"}, {daily_tokens: 0}, {daily_tokens: 1.5}, {phone: "123"}, {order_id: ""}]) {
+      expect((await post(f, changes)).statusCode).toBe(400);
+    }
+    expect(f.createUser).not.toHaveBeenCalled();
+    expect((await post(f)).statusCode).toBe(200);
+  });
+});
+
 describe("issuance recovery against the billing ledger", () => {
   const headers = {authorization: `Bearer ${adminToken}`};
   async function waitJob(app: ReturnType<typeof Fastify>, jobId: string) {

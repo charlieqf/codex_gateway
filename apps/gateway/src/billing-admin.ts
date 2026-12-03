@@ -7,6 +7,8 @@ import {
   mergeEntitlementTokenPolicy,
   normalizeMainlandChinaPhone,
   billingPayloadHash,
+  type BillingTrialOrder,
+  type TrialOrderQuery,
   encryptSecret,
   decryptSecret,
   verifyUnifiedClientKeyToken,
@@ -209,6 +211,26 @@ export function registerBillingAdminRoutes(
     preflight: (request, reply) => billingRoutePreflight(request, reply, options),
     sendError: (request, reply, error) => sendBillingError(request, reply, toBillingGatewayError(error)),
     securityHeaders: billingSecurityHeaders });
+  app.post("/gateway/admin/billing/v1/trial-orders", billingRouteOptions(), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    try {
+      const receipt = registerTrialOrder(options, request.body);
+      return billingSecurityHeaders(reply).send(receipt);
+    } catch (error) {
+      return sendBillingError(request, reply, toBillingGatewayError(error));
+    }
+  });
+  app.post("/gateway/admin/billing/v1/trial-orders/query", billingRouteOptions(), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    try {
+      if (!options.billingStore) throw serviceUnavailable("Billing store is not configured.");
+      return billingSecurityHeaders(reply).send(options.billingStore.queryBillingTrialOrders(trialOrderQuery(options, request.body)));
+    } catch (error) {
+      return sendBillingError(request, reply, toBillingGatewayError(error));
+    }
+  });
   app.post<{ Body: unknown }>(
     "/gateway/admin/billing/v1/phone-auth-identities",
     billingRouteOptions("phone_identity_prepare"),
@@ -305,7 +327,7 @@ export function registerBillingAdminRoutes(
         const result = options.externalIdentityStore.resolveExternalSubject({
           provider: options.externalIdentityProvider, externalUserId: body.external_user_id,
           phone: body.phone, requestId: request.id, now: billingNow(options)
-        }, linkedPhoneOptions(options, request.id));
+        }, linkedPhoneOptions(options, request.id, body.phone));
         markIdentityFacts(request, { subjectId: result.subject?.id, resolvedPhone: result.subject?.phoneNumber });
         return billingSecurityHeaders(reply).send({
           status: result.status,
@@ -360,7 +382,7 @@ export function registerBillingAdminRoutes(
           const resolution = options.externalIdentityStore.resolveExternalSubject({
             provider: parsed.provider, externalUserId: parsed.externalUserId,
             phone: parsed.phone, requestId: request.id, now: billingNow(options)
-          }, linkedPhoneOptions(options, request.id));
+          }, linkedPhoneOptions(options, request.id, parsed.phone));
           markIdentityFacts(request, { subjectId: resolution.subject?.id, resolvedPhone: resolution.subject?.phoneNumber });
         }
         const existing = options.billingStore.getBillingSubjectByExternal(parsed.provider, parsed.externalUserId);
@@ -683,7 +705,7 @@ export function registerBillingAdminRoutes(
 
       try {
         return billingSecurityHeaders(reply).send(
-          publicApplyResult(options.billingStore.applyBillingEntitlementEvent(parsed))
+          publicApplyResult(options.billingStore.applyBillingEntitlementEvent({...parsed, now: billingNow(options)}))
         );
       } catch (err) {
         return sendBillingError(request, reply, toBillingGatewayError(err));
@@ -1801,6 +1823,7 @@ function publicEntitlement(entitlement: Entitlement) {
     period_start: entitlement.periodStart.toISOString(),
     period_end: entitlement.periodEnd?.toISOString() ?? null,
     scope_allowlist: entitlement.scopeAllowlist,
+    token_policy: publicTokenPolicy(entitlement.policySnapshot),
     feature_policy: publicFeaturePolicy(entitlement.featurePolicySnapshot)
   };
 }
@@ -3237,6 +3260,49 @@ function recordRealUserIssueAudit(
   }
 }
 
+function registerTrialOrder(options: BillingAdminRouteOptions, body: unknown) {
+  if (!hasExactObjectKeys(body, ["order_id", "phone", "duration", "daily_tokens"])) {
+    throw invalidRequest("Expected order_id, phone, duration and daily_tokens.");
+  }
+  const { order_id: orderId, duration, daily_tokens: dailyTokens } = body;
+  const phone = typeof body.phone === "string" && normalizeMainlandChinaPhone(body.phone);
+  if (!phone || typeof orderId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(orderId) ||
+      (duration !== "1w" && duration !== "1m" && duration !== "3m") ||
+      typeof dailyTokens !== "number" || !Number.isSafeInteger(dailyTokens) || dailyTokens < 1) {
+    throw invalidRequest("Expected a supported phone, order ID, duration (1w, 1m, 3m) and positive integer daily_tokens.");
+  }
+  const store = options.billingStore;
+  if (!store) throw serviceUnavailable("Billing store is not configured.");
+  const order: BillingTrialOrder = { orderId, duration, dailyTokens,
+    payloadHash: billingPayloadHash({ orderId, phone, duration, dailyTokens }) };
+  if (!options.phoneAuthService) throw serviceUnavailable("Phone lookup is not configured.");
+  return store.registerBillingTrialOrder(order, options.phoneAuthService.phoneHash(phone), phone.slice(-4), billingNow(options));
+}
+
+function trialOrderQuery(options: BillingAdminRouteOptions, raw: unknown): TrialOrderQuery {
+  const body = objectBody(raw);
+  if (body instanceof GatewayError) throw body;
+  if (Object.keys(body).some(key => !["phone", "order_id", "subject_id", "status", "cursor", "limit"].includes(key))) {
+    throw invalidRequest("Unknown trial order query field.");
+  }
+  const {status, cursor, order_id: orderId, subject_id: subjectId, limit = 50} = body;
+  if ((status !== undefined && status !== "pending" && status !== "applied" && status !== "conflict") ||
+      (orderId !== undefined && (typeof orderId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(orderId))) ||
+      (subjectId !== undefined && (typeof subjectId !== "string" || !subjectId)) ||
+      (cursor !== undefined && (typeof cursor !== "number" || !Number.isSafeInteger(cursor) || cursor < 1)) ||
+      typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 200) {
+    throw invalidRequest("Invalid trial order filter, cursor or page size.");
+  }
+  let phoneHash: string | undefined;
+  if (body.phone !== undefined) {
+    const phone = typeof body.phone === "string" && normalizeMainlandChinaPhone(body.phone);
+    if (!phone) throw invalidRequest("Invalid phone number.");
+    if (!options.phoneAuthService) throw serviceUnavailable("Phone lookup is not configured.");
+    phoneHash = options.phoneAuthService.phoneHash(phone);
+  }
+  return {status, cursor, orderId, subjectId, phoneHash, limit};
+}
+
 function billingNow(options: BillingAdminRouteOptions): Date {
   return options.now?.() ?? new Date();
 }
@@ -3399,6 +3465,7 @@ async function provisionBillingSubject(
           phone: signupPhone, subjectId, unifiedKey: unified.token,
           key: unified.record, requestId: `billing-signup:${parsed.idempotencyKey}`, now
         }),
+        smsVerifiedSignup: parsed.provider === options.externalIdentityProvider,
         phoneSignupGrantDefaultEntitlement: parsed.phoneSignupGrantDefaultEntitlement
       } : {}),
       now
@@ -3434,8 +3501,10 @@ function recordProvisioningFailure(
   }
 }
 
-function linkedPhoneOptions(options: BillingAdminRouteOptions, requestId: string): ResolveExternalSubjectOptions {
+function linkedPhoneOptions(options: BillingAdminRouteOptions, requestId: string, phone: string): ResolveExternalSubjectOptions {
   return {
+    smsVerified: true,
+    phoneHash: options.phoneAuthService?.mode === "transition" ? options.phoneAuthService.phoneHash(phone) : undefined,
     prepareLinkedPhoneIdentity: subject => {
       if (!options.phoneAuthService || options.phoneAuthService.mode !== "transition") {
         throw serviceUnavailable("Phone enrollment is not configured.");

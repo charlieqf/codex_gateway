@@ -15,6 +15,7 @@ import {
   type Subject
 } from "@codex-gateway/core";
 import * as subjects from "./subjects.js";
+import { activatePendingTrials } from "./billing-events.js";
 import * as phoneAuth from "./phone-auth.js";
 import * as adminAudit from "./admin-audit.js";
 import { runInTransaction } from "./sql.js";
@@ -75,11 +76,11 @@ export function resolve(db: DatabaseSync, input: ResolveExternalSubjectInput, op
     if (prior?.released_at) throw released();
     // Stable external identity wins after binding, including after a phone change.
     const existing = subjects.getByExternal(db, input.provider, input.externalUserId);
+    const phoneOwner = options.phoneHash ? db.prepare("SELECT subject_id FROM phone_auth_identities WHERE phone_hash = ?")
+      .get(options.phoneHash) as {subject_id: string} | undefined : undefined;
     if (options.createOnly) {
       const owners = subjects.list(db, {includeArchived: true}).filter(subject =>
         normalizeMainlandChinaPhone(subject.phoneNumber ?? "") === phone);
-      const phoneOwner = options.phoneHash ? db.prepare("SELECT subject_id FROM phone_auth_identities WHERE phone_hash = ?")
-        .get(options.phoneHash) as {subject_id: string} | undefined : undefined;
       const ids = new Set([...owners.map(subject => subject.id), ...(existing ? [existing.id] : []), ...(phoneOwner ? [phoneOwner.subject_id] : [])]);
       if (ids.size) throw new GatewayError({code: ids.size === 1 ? "subject_already_exists" : "identity_conflict",
         message: ids.size === 1 ? `手机号或外部身份已归属 Subject ${[...ids][0]}；人工开户不会关联、轮换或修改该账号。`
@@ -96,7 +97,7 @@ export function resolve(db: DatabaseSync, input: ResolveExternalSubjectInput, op
       if (prior.state === "creating") return { status: "account_pending", subject: null };
     }
     const candidates = subjects.list(db, { includeArchived: true }).filter(
-      subject => normalizeMainlandChinaPhone(subject.phoneNumber ?? "") === phone
+      subject => subject.id === phoneOwner?.subject_id || normalizeMainlandChinaPhone(subject.phoneNumber ?? "") === phone
     );
     if (candidates.length > 1) throw conflict("phone_multiple_subjects");
     const subject = candidates[0] ?? null;
@@ -150,6 +151,7 @@ function enrollLinkedSubject(
   // Runtime validation happened before contact changes; every write below rolls back together.
   if (!subject.phoneNumber) subjects.update(db,subject.id,{phoneNumber:phone});
   phoneAuth.enrollExistingIdentityInTransaction(db,enrollment);
+  if (options.smsVerified) activatePendingTrials(db, enrollment.phoneHash, subject.id, "existing", enrollment.now);
   if (!subject.phoneNumber) phoneAuth.recordAudit(db, {
     requestId:input.requestId,action:"prepare_identity",phoneHash:enrollment.phoneHash,
     subjectId:subject.id,sessionId:null,authMethod:null,outcome:"ok",

@@ -28,6 +28,43 @@ export const billingEventTypes = [
 export type BillingEventType = (typeof billingEventTypes)[number];
 export type BillingApplyMode = "apply" | "log_only";
 export type BillingEventStatus = "applied" | "failed" | "ignored";
+export const billingTrialProvider = "shop_trial";
+export type TrialDuration = "1w" | "1m" | "3m";
+export interface BillingTrialOrder {
+  orderId: string;
+  payloadHash: string;
+  duration: TrialDuration;
+  dailyTokens: number;
+}
+
+export type TrialOrderStatus = "pending" | "applied" | "conflict";
+export interface TrialOrderRecord {
+  order_id: string;
+  phone_tail: string | null;
+  duration: TrialDuration | null;
+  daily_tokens: number | null;
+  status: TrialOrderStatus;
+  subject_id: string | null;
+  entitlement_id: string | null;
+  activation_context: "signup" | "existing" | null;
+  registered_at: string | null;
+  processed_at: string | null;
+  period_start: string | null;
+  period_end: string | null;
+}
+export interface TrialOrderQuery {
+  phoneHash?: string;
+  orderId?: string;
+  subjectId?: string;
+  status?: TrialOrderStatus;
+  cursor?: number;
+  limit: number;
+}
+export interface TrialOrderList {
+  orders: TrialOrderRecord[];
+  next_cursor: number | null;
+  summary: {orders: number; phones: number; pending: number; applied: number; conflict: number; signup_users: number};
+}
 export type BillingUsageGroupBy = "day" | "month" | "none" | "model";
 export type BillingSubjectLifecycleEventType =
   | "create_subject"
@@ -186,6 +223,8 @@ export interface CreateBillingSubjectInput {
   phoneSignup?: PreparePhoneAuthIdentityInput;
   /** Defaults to true for public phone signup; internal paid/trial issuance can suppress the Free grant. */
   phoneSignupGrantDefaultEntitlement?: boolean;
+  /** The configured identity backend verified this phone before signup. */
+  smsVerifiedSignup?: boolean;
   now?: Date;
 }
 
@@ -237,6 +276,8 @@ export interface DisableBillingSubjectResult extends BillingSubjectDetails {
 }
 
 export interface BillingAdminStore extends TokenCreditStore {
+  registerBillingTrialOrder(order: BillingTrialOrder, phoneHash: string, phoneTail: string, now: Date): TrialOrderRecord & {idempotent_replay: boolean};
+  queryBillingTrialOrders(query: TrialOrderQuery): TrialOrderList;
   /** Internal issuance fence; normalize only contact labels, never expiry/rate or login state. */
   inspectBillingIssuance(input: BillingIssuanceInspection): { upstreamUserId: string; upstreamKeyId: string };
   recordBillingProvisioningAttempt(identity: {provider: string; externalUserId: string}, now?: Date): void;
