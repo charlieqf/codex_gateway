@@ -29,8 +29,9 @@ export function rankingTable(r: RankingReport) {
           ranks[1].get(a.sessions) ?? "—",
           a.calls,
           ranks[2].get(a.calls) ?? "—",
+          a.department,
         ]
-      : ["未匹配", a.name, null, null, null, null, null],
+      : ["未匹配", a.name, null, null, null, null, null, a.department],
   );
 }
 
@@ -64,10 +65,10 @@ export async function rankingWorkbook(reports: RankingReport[]) {
     const s = book.addWorksheet(name, {
       views: [{ state: "frozen", ySplit: 6, showGridLines: false }],
     });
-    [13, 18, 23, 14, 14, 19, 14, 3, 40, 23].forEach((width, i) => {
+    [13, 18, 23, 14, 14, 19, 14, 22, 40, 23].forEach((width, i) => {
       s.getColumn(i + 1).width = width;
     });
-    s.mergeCells("A2:G2");
+    s.mergeCells("A2:H2");
     s.getCell("A2").value = "万怡内部同事 Token 使用排行榜";
     s.getCell("A2").font = {
       size: 18,
@@ -75,7 +76,7 @@ export async function rankingWorkbook(reports: RankingReport[]) {
       color: { argb: "FF23475F" },
     };
     s.getRow(2).height = 31;
-    s.mergeCells("A3:G3");
+    s.mergeCells("A3:H3");
     s.getCell("A3").value =
       `北京时间 ${r.period.from} 至 ${r.period.to}（含首尾两日）`;
     s.getRow(6).values = [
@@ -86,6 +87,7 @@ export async function rankingWorkbook(reports: RankingReport[]) {
       "会话排名",
       "模型调用次数",
       "调用排名",
+      "部门",
     ];
     const fill = (color: string): ExcelJS.Fill => ({
       type: "pattern",
@@ -103,7 +105,7 @@ export async function rankingWorkbook(reports: RankingReport[]) {
       row.values = values;
       row.height = 20;
       if (i % 2)
-        for (let j = 1; j <= 7; j++) row.getCell(j).fill = fill("FFF0F4F7");
+        for (let j = 1; j <= values.length; j++) row.getCell(j).fill = fill("FFF0F4F7");
     });
     const last = r.rows.length + 6;
     s.getCell(`B${last + 1}`).value = "合计";

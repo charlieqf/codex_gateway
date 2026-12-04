@@ -64,7 +64,7 @@ it("uses Beijing request dates, joins settlements by either identifier, and pres
     `);
     db.close();
     const roster = readRoster(
-      "姓名\t手机号\n甲\t13800000001\n乙\t13800000002\n丙\t13800000003\n未知\t13800000004\n无手机\t",
+      "姓名\t手机号\t备注\t部门\n甲\t13800000001\t\t研发部\n乙\t13800000002\t\t运营部\n丙\t13800000003\n未知\t13800000004\t\t市场部\n无手机\t",
     );
     const periods = periodsForExport(
       [{ from: "2026-11-23", to: "2026-11-29" }],
@@ -86,6 +86,8 @@ it("uses Beijing request dates, joins settlements by either identifier, and pres
       file as unknown as Parameters<typeof read.xlsx.load>[0],
     );
     const sheet = read.worksheets[0];
+    expect(["H6", "H7", "H8", "H9", "H10"].map((addr) => sheet.getCell(addr).value))
+      .toEqual(["部门", "研发部", "运营部", null, "市场部"]);
     expect(
       ["A7", "A8", "A9", "A10", "C10"].map((addr) => sheet.getCell(addr).value),
     ).toEqual([1, 1, "—", "未匹配", null]);
@@ -97,6 +99,9 @@ it("uses Beijing request dates, joins settlements by either identifier, and pres
     if (db.isOpen) db.close();
     rmSync(dir, { recursive: true });
   }
+});
+it("leaves the department blank for a legacy roster", () => {
+  expect(readRoster("姓名\t手机号\n甲\t13800000001")[0].department).toBeNull();
 });
 it("rejects impossible dates, a partial Beijing day and repeated periods", () => {
   const now = Date.parse("2026-11-30T16:01:00Z");

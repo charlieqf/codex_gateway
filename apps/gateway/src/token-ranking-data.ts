@@ -7,6 +7,7 @@ export interface Period {
 interface Member {
   name: string;
   phone: string;
+  department: string | null;
 }
 interface Usage {
   subject_id: string;
@@ -54,16 +55,18 @@ export function readRoster(text: string): Member[] {
     .filter((l) => l.trim());
   if (!header || header.split("\t").slice(0, 2).join("\t") !== "姓名\t手机号")
     throw Error("名单缺少姓名或手机号表头。");
+  const departmentColumn = header.split("\t").indexOf("部门");
   const seen = new Set<string>();
   const roster: Member[] = [];
   for (const [i, line] of lines.entries()) {
-    const [name, raw] = line.split("\t").map((v) => v.trim());
+    const fields = line.split("\t").map((v) => v.trim());
+    const [name, raw] = fields;
     if (!raw) continue;
     const phone = raw.replace(/^\+?86(?=1\d{10}$)/, "");
     if (!name || !/^1\d{10}$/.test(phone) || seen.has(phone))
       throw Error(`名单第 ${i + 2} 行的姓名或手机号无效或重复。`);
     seen.add(phone);
-    roster.push({ name, phone });
+    roster.push({ name, phone, department: fields[departmentColumn] || null });
   }
   if (!roster.length) throw Error("名单中没有手机号。");
   return roster;
@@ -84,7 +87,7 @@ export function collectRankings(
       UNION SELECT id FROM subjects WHERE external_user_id = ?
     `);
     const used = new Set<string>();
-    const members = roster.map(({ name, phone }) => {
+    const members = roster.map(({ name, phone, department }) => {
       const hits = lookup.all(
         phone,
         "86" + phone,
@@ -96,7 +99,7 @@ export function collectRankings(
       if (hits.length > 1 || (id && used.has(id)))
         throw Error("名单中存在重复或有歧义的账号，请核对手机号。");
       if (id) used.add(id);
-      return { name, id };
+      return { name, id, department };
     });
     const ids = JSON.stringify([...used]);
     const first = db
@@ -157,10 +160,11 @@ export function collectRankings(
       )
         throw Error("请求用量与结算账本核对失败。");
       const rows = members
-        .map(({ name, id }) => {
+        .map(({ name, id, department }) => {
           const record = id ? byId.get(id) : undefined;
           return {
             name,
+            department,
             matched: id !== null,
             tokens: record?.tokens ?? 0,
             sessions: record?.sessions ?? 0,
