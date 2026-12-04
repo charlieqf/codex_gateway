@@ -1,5 +1,11 @@
 # System Status
 
+## Wanyi ranking export departments (2026-12-04 Beijing)
+
+At 17:31 R760 deployed Gateway `36254e8` after both active requests and background work reached zero. Two public ready probes passed, the Gateway had zero restarts, and the other Compose services retained their container IDs. Schema 49 passed the SQLite quick check and foreign-key check.
+
+The public [ranking export](./wanyi-token-ranking.zh-CN.md) returned both the December 3 and November 23–29 worksheets with departments in column H. All 82 name and department pairs on each sheet matched the authoritative workbook, and the Token, session and model-call totals matched the member rows.
+
 ## MedEvidence shop signup dashboard (2026-12-04 Beijing)
 
 At 07:04 R760 deployed Gateway `d7b1047`. The [shop trial dashboard](https://goldencode.instmarket.com.au:1443/gateway/admin/billing/v1/trial-orders-ui) shows distinct first-time shop signups, their current account state and linked order history, with separate channel totals and order filters. The [merchant integration guide](../outbox/medevidence-shop-trial-api.zh-CN.md) documents registration, query, retries and activation.
