@@ -1,5 +1,11 @@
 # System Status
 
+## Chat request timeouts (2026-12-07 Beijing)
+
+At 19:20 R760 applied a configuration change to Gateway revision `36254e8` after 30 seconds with zero active requests and background tasks. The Gateway and local OpenAI adapter now use a 1,800,000 ms timeout. The effective chat budget is 30 minutes for `goldencode`, `goldencode-d`, `goldencode-flash` and `goldencode-local`. A shorter caller deadline still takes precedence.
+
+Checks inside the running container covered all seven model/runtime combinations. A simulated clock verified that a Flash request could pass 10 and 15 minutes and expire at 30 minutes. Client cancellation and a shorter explicit deadline also passed. Two external health probes returned ready, the Gateway had zero restarts and the other Compose services retained their container IDs.
+
 ## Wanyi ranking export departments (2026-12-04 Beijing)
 
 At 17:31 R760 deployed Gateway `36254e8` after both active requests and background work reached zero. Two public ready probes passed, the Gateway had zero restarts, and the other Compose services retained their container IDs. Schema 49 passed the SQLite quick check and foreign-key check.
