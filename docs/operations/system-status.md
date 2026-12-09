@@ -1,5 +1,11 @@
 # System Status
 
+## Consecutive paid renewals (2026-12-10 Beijing)
+
+At 07:08 R760 deployed Gateway `fa97e57`. A public Billing smoke scheduled two successive monthly renewals. The current credential reported zero, one and two future paid periods while current usage stayed at 134 tokens. Replaying the second order preserved the count. Refunding that period reduced it to one. After rebooking, the first scheduled period activated at its actual start time and one period remained. The synthetic subject was disabled and its revoked credential returned HTTP 401. [Public request IDs and release evidence](../archive/operations/paid-renewal-release-2026-12-10.json)
+
+Public health recovered 9.24 seconds after the first 503 sample. Two consecutive external probes returned ready. Gateway reported zero restarts, the other three Compose containers retained their IDs and schema 49 passed the SQLite integrity and foreign-key checks.
+
 ## Chat request timeouts (2026-12-07 Beijing)
 
 At 19:20 R760 applied a configuration change to Gateway revision `36254e8` after 30 seconds with zero active requests and background tasks. The Gateway and local OpenAI adapter now use a 1,800,000 ms timeout. The effective chat budget is 30 minutes for `goldencode`, `goldencode-d`, `goldencode-flash` and `goldencode-local`. A shorter caller deadline still takes precedence.
