@@ -119,6 +119,10 @@ const response = await client.chat.completions.create({
 GET /gateway/credentials/current
 ```
 
+会员有生效中的付费周期时，`entitlement.period_start` 和 `period_end` 展示本期起止时间。
+`entitlement.scheduled_paid_period_count` 是该账号状态为 `scheduled` 且开始时间晚于查询时刻的月付、年付会员周期总数，
+每期计 1。客户端在数量大于 0 时显示「剩余 N 个未开始周期」，为 0 或旧版 Gateway 省略字段时隐藏。
+
 详见 [客户端 API Key 填写与校验](./client-api-key-validation-guide.md)。
 Desktop 请求应按当前客户端合同发送 app version、session/message id 等
 诊断 header；服务端可能用 HTTP 426 要求升级。

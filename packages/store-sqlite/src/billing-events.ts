@@ -34,7 +34,10 @@ import * as plansStore from "./plans.js";
 import * as requestEvents from "./request-events.js";
 import { rowToEntitlement } from "./row-mappers.js";
 import * as subjectsStore from "./subjects.js";
-import { activeFreeAllowance, recoverReplacedFreeAllowance, freePlanSql, isFreeAllowance, isRetailPaidPlan, trialPlanId } from "./free-allowance.js";
+import {
+  activeFreeAllowance, recoverReplacedFreeAllowance, freePlanSql, isFreeAllowance,
+  isRetailPaidPlan, paidMembershipPlanIds, trialPlanId
+} from "./free-allowance.js";
 import { activeForSubjectInTransaction } from "./entitlement-transitions.js";
 import { runInTransaction } from "./sql.js";
 
@@ -377,8 +380,15 @@ function preflight(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, n
     if (!input.replaceCurrent && period.start.getTime() < active.periodEnd.getTime()) {
       throw invalidTransition("Renewal period overlaps the current entitlement.");
     }
-    if (scheduled.length > 0 && !input.replaceScheduled && !appendTrial) {
-      throw invalidTransition("Subject already has a scheduled entitlement.");
+    const tail = scheduled.at(-1);
+    if (tail && !input.replaceScheduled && !appendTrial) {
+      if (input.replaceCurrent || !paidMembershipPlanIds.includes(plan.id) ||
+          !scheduled.every(entitlement => paidMembershipPlanIds.includes(entitlement.planId))) {
+        throw invalidTransition("Subject already has a scheduled entitlement.");
+      }
+      if (period.start.getTime() !== tail.periodEnd?.getTime()) {
+        throw invalidTransition("Renewal must start at the end of the last scheduled paid period.");
+      }
     }
     return;
   }

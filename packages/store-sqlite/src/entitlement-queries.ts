@@ -5,7 +5,7 @@ import type {
 } from "@codex-gateway/core";
 import { entitlementColumns } from "./columns.js";
 import { rowToEntitlement } from "./row-mappers.js";
-import { freePlanSql } from "./free-allowance.js";
+import { freePlanSql, paidMembershipPlanIds } from "./free-allowance.js";
 
 export function get(db: DatabaseSync, id: string): Entitlement | null {
   const row = db
@@ -88,6 +88,13 @@ export function scheduledExists(db: DatabaseSync, subjectId: string): boolean {
     )
     .get(subjectId);
   return Boolean(row);
+}
+
+export function countScheduledPaidPeriods(db: DatabaseSync, subjectId: string, now: Date): number {
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM entitlements
+    WHERE subject_id = ? AND state = 'scheduled' AND period_start > ?
+      AND plan_id IN ('${paidMembershipPlanIds.join("', '")}')`).get(subjectId, now.toISOString()) as { count: number };
+  return row.count;
 }
 
 export function hasHistory(db: DatabaseSync, subjectId: string): boolean {

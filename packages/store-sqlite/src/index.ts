@@ -328,6 +328,10 @@ export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditSto
     return entitlementsStore.list(this.db, input);
   }
 
+  countScheduledPaidPeriods(subjectId: string, now: Date): number {
+    return entitlementsStore.countScheduledPaidPeriods(this.db, subjectId, now);
+  }
+
   pauseEntitlement(input: UpdateEntitlementStateInput): Entitlement {
     return entitlementsStore.pause(this.db, input);
   }

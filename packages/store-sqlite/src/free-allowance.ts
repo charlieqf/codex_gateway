@@ -15,7 +15,8 @@ const freePlanIds = ["plan_free_once_1m_v1", "plan_free_once_fixture_v1", "plan_
 // Free, instead of blocking the purchase as a conflicting entitlement.
 const giftPlanPrefix = "plan_gift_once_";
 export const trialPlanId = "plan_shop_trial_daily_v1";
-const paidPlanIds = ["plan_paid_monthly_v1", "plan_paid_yearly_v1", trialPlanId];
+export const paidMembershipPlanIds: readonly string[] = ["plan_paid_monthly_v1", "plan_paid_yearly_v1"];
+const paidPlanIds = [...paidMembershipPlanIds, trialPlanId];
 export const freePlanSql = `(plan_id IN ('${freePlanIds.join("', '")}') OR plan_id GLOB '${giftPlanPrefix}*') AND period_kind = 'unlimited' AND period_end IS NULL`;
 export const paidPlanSql = `plan_id IN ('${paidPlanIds.join("', '")}')`;
 

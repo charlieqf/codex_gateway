@@ -119,8 +119,11 @@ Content-Type: application/json
 - 月付购买使用同一个接口和 purchase，把 plan_id 换为 plan_paid_monthly_v1，period_kind
   换为 monthly，period_end 由支付团队按一个月计算。本批升级保留基础 Free 和其已用额度。
   不要使用内部 CLI 的自然月续费代替支付事件。
-- 已有有效付费周期的续费使用 renew，period_start 从原到期时间起算，period_end 顺延一个月
-  或一年。年付仍使用 one_off。当前只支持一个 scheduled 后续权益，重复提前购买不能随意叠加。
+- 月付或年付会员提前续费使用 `renew`。首笔的 `period_start` 取当前期末，后续每笔取最后一个
+  `scheduled` 付费周期的 `period_end`，保留毫秒精度。每笔订单提交独立的幂等键和一个月或一年的
+  明确起止时间，年付仍使用 `one_off`。普通续费省略替换标志。
+- 2026-12-10 Gateway 开发修订支持上述连续追加。只退一个未来周期时，发送 `cancel`，
+  以该笔续费响应中的 `entitlement.id` 填写 `entitlement_id`，保留其他周期及其原定日期。
 - 当前没有 yearly 枚举。one_off 在这里表示具有明确结束时间的一段权益，支持 365／366 天；
   unlimited 表示无到期日，不能表达年付。Gateway 检查有效起止时间，支付团队负责自然月、
   自然年及闰年的具体日期计算，Plan 自身不自动补出一年期限。

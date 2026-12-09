@@ -109,6 +109,35 @@ describe("retail Billing periods and current Desktop credential coverage", () =>
     expect(f.store.getEntitlement(renewal.entitlement!.id)?.state).toBe("scheduled");
   });
 
+  it("appends a year only at the queued period end and extends Desktop coverage through it", () => {
+    const f = fixture();
+    f.event();
+    const tail = new Date("2028-09-14T03:41:27.867Z");
+    const nextEnd = new Date("2029-09-14T03:41:27.867Z");
+    f.event({ eventType: "renew", idempotencyKey: "renew:first", periodStart: end, periodEnd: tail });
+    for (const offset of [-1, 1]) {
+      expect(() => f.event({ eventType: "renew", idempotencyKey: "renew:next",
+        periodStart: new Date(tail.getTime() + offset), periodEnd: nextEnd }))
+        .toThrow(expect.objectContaining({ code: "invalid_entitlement_transition", httpStatus: 409 }));
+    }
+    expect(f.store.countScheduledPaidPeriods(f.input.subjectId, start)).toBe(1);
+    f.event({ eventType: "renew", idempotencyKey: "renew:next", periodStart: tail, periodEnd: nextEnd });
+    expect(f.store.countScheduledPaidPeriods(f.input.subjectId, start)).toBe(2);
+    expect(f.store.countScheduledPaidPeriods(f.input.subjectId, end)).toBe(1);
+    expect(f.store.countScheduledPaidPeriods("other", start)).toBe(0);
+    expect(f.store.getUnifiedClientKeyByPrefix(f.key.record.prefix)?.expiresAt).toEqual(nextEnd);
+  });
+
+  it("excludes scheduled internal plans from the membership count and keeps their renewal conflicts", () => {
+    const f = fixture();
+    f.event();
+    const tail = new Date("2028-09-14T03:41:27.867Z");
+    f.event({ eventType: "renew", idempotencyKey: "renew:internal", planId: "plan_internal_trial", periodStart: end, periodEnd: tail });
+    expect(f.store.countScheduledPaidPeriods(f.input.subjectId, start)).toBe(0);
+    expect(() => f.event({ eventType: "renew", idempotencyKey: "renew:year", periodStart: tail, periodEnd: new Date("2029-09-14T03:41:27.867Z") }))
+      .toThrow(expect.objectContaining({ code: "invalid_entitlement_transition", httpStatus: 409 }));
+  });
+
   it.each([
     ["key", "unified_client_keys"], ["credential", "access_credentials"], ["key and credential", null]
   ] as const)("restores a current %s that lapsed within 90 days and audits the revival", (_name, table) => {

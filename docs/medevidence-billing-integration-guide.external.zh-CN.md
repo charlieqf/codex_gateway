@@ -448,12 +448,17 @@ Content-Type: application/json
 | `period_start` | 可选 | 缺省为服务端当前时间 |
 | `period_end` | 按周期决定 | `monthly` / `one_off` 必填，`unlimited` 可为空 |
 | `replace_current` | 升级/替换时可选 | `true` 表示取消当前 active entitlement，并创建新套餐 entitlement |
-| `replace_scheduled` | 升级/替换时可选；如 subject 存在 scheduled entitlement 则必传 | `true` 表示同时取消未来 scheduled entitlement |
+| `replace_scheduled` | 需要替换已有排期时传 `true` | 取消该账号所有 scheduled 权益。月付、年付连续追加续费时省略 |
 | `replace_paused` | 升级/替换时可选 | `true` 表示替换时也取消 paused entitlement；仅在 `replace_current=true` 时使用 |
 | `entitlement_id` | 状态变更可选 | 显式指定目标 entitlement |
 | `reason` | 状态变更可选 | 审计备注 |
 | `amount_minor` / `currency` | 可选 | 仅用于审计，不参与权益判定 |
 | `metadata` | 可选 | 非敏感字段，JSON 序列化后不超过 4KB |
+
+月付、年付会员在有效期内再次付款时，每笔订单分别提交 `renew` 和独立的幂等键。
+第一期接当前期末，已有排期时，新一期的 `period_start` 应精确等于最后一期的 `period_end`。
+追加时省略 `replace_current` 和 `replace_scheduled`。单期退款使用 `cancel`，
+通过 `entitlement_id` 指定该笔订单创建的权益。
 
 成功响应：
 

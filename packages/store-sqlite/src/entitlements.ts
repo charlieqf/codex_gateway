@@ -36,7 +36,7 @@ export interface EntitlementStoreDependencies {
   listAccessCredentials(input?: ListAccessCredentialsInput): AccessCredentialRecord[];
 }
 
-export { get, hasHistory, list } from "./entitlement-queries.js";
+export { countScheduledPaidPeriods, get, hasHistory, list } from "./entitlement-queries.js";
 
 export function grant(
   db: DatabaseSync,

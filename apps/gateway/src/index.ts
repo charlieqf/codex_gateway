@@ -1312,6 +1312,9 @@ export function buildGateway(options: GatewayOptions = {}) {
       const activePlan = access?.status === "active" ? access.plan : null;
       const visibleEntitlement =
         activeEntitlement ?? (access && "entitlement" in access ? access.entitlement : null);
+      const scheduledPaidPeriodCount = visibleEntitlement
+        ? planEntitlementStore?.countScheduledPaidPeriods(subject.id, usageNow)
+        : undefined;
       const visiblePlan =
         activePlan ??
         (visibleEntitlement ? planEntitlementStore?.getPlan(visibleEntitlement.planId) ?? null : null);
@@ -1371,6 +1374,7 @@ export function buildGateway(options: GatewayOptions = {}) {
                 period_kind: visibleEntitlement.periodKind,
                 period_start: visibleEntitlement.periodStart.toISOString(),
                 period_end: visibleEntitlement.periodEnd?.toISOString() ?? null,
+                scheduled_paid_period_count: scheduledPaidPeriodCount,
                 state: visibleEntitlement.state,
                 feature_policy: publicFeaturePolicy(visibleEntitlement.featurePolicySnapshot),
                 ...(access?.status === "inactive" ? { reason: access.reason } : {})

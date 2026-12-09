@@ -249,6 +249,7 @@ export function isPlanEntitlementStore(store: GatewayStore): store is GatewaySto
     typeof candidate.renewEntitlement === "function" &&
     typeof candidate.getEntitlement === "function" &&
     typeof candidate.listEntitlements === "function" &&
+    typeof candidate.countScheduledPaidPeriods === "function" &&
     typeof candidate.pauseEntitlement === "function" &&
     typeof candidate.resumeEntitlement === "function" &&
     typeof candidate.cancelEntitlement === "function" &&

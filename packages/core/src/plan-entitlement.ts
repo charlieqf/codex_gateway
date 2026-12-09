@@ -105,6 +105,7 @@ export interface PlanEntitlementStore {
   renewEntitlement(input: RenewEntitlementInput): Entitlement;
   getEntitlement(id: string): Entitlement | null;
   listEntitlements(input?: ListEntitlementsInput): Entitlement[];
+  countScheduledPaidPeriods(subjectId: string, now: Date): number;
   pauseEntitlement(input: UpdateEntitlementStateInput): Entitlement;
   resumeEntitlement(input: UpdateEntitlementStateInput): Entitlement;
   cancelEntitlement(input: UpdateEntitlementStateInput): Entitlement;
