@@ -453,6 +453,9 @@ export class OpenAICompatibleProviderAdapter implements ProviderAdapter {
       return { reasoning };
     }
     const effort = reasoning.effort;
+    if (this.options.providerKind === "tencent" && this.options.upstreamModel === "minimax-m4") {
+      return { reasoning_effort: effort, reasoning_split: true };
+    }
     // DeepSeek separates the thinking switch from its low/high/max budget.
     // Do not rely on a vendor's default or change GLM payloads.
     if (/^deepseek(?:\/|[-])/i.test(this.options.upstreamModel) && typeof effort === "string") {

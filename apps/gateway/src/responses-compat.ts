@@ -7,7 +7,7 @@ import {
 } from "./services/vision-observation.js";
 import {
   GatewayError,
-  goldenCodeCloudModelIds,
+  desktopCloudPublicModelIds,
   isRecord,
   type MessageImageInput
 } from "@codex-gateway/core";
@@ -50,7 +50,7 @@ export interface ResponsesResult {
 
 export function parseResponsesRequest(
   body: unknown,
-  requiredModel: string | readonly string[] = goldenCodeCloudModelIds,
+  requiredModel: string | readonly string[] = desktopCloudPublicModelIds,
   observation?: VisionObservation
 ): ParsedResponsesRequest | GatewayError {
   if (!isRecord(body)) {

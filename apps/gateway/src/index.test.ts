@@ -3198,7 +3198,7 @@ describe("gateway phase 1 routes", () => {
           ? store.getAccessCredentialByPrefix(unified.codexCredentialPrefix)
               ?.allowedPublicModels
           : null
-      ).toEqual(["goldencode", "goldencode-d", "goldencode-flash", "goldencode-local"]);
+      ).toEqual(["goldencode", "goldencode-d", "goldencode-flash", "medcode-m", "goldencode-local"]);
       expect(upstreamV2Client.calls).toHaveLength(1);
       expect(upstreamV2Client.calls[0]).toMatchObject({
         externalProvider: "medevidence_backend",

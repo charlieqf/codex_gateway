@@ -1,4 +1,18 @@
 {
+  "medcode-m": {
+    "displayName": "MedCode M",
+    "runtime": "tencent",
+    "upstreamModel": "minimax-m4",
+    "contextWindow": 1000000,
+    "maxContextWindow": 1000000,
+    "upstreamContextWindow": 1000000,
+    "maxOutputTokens": 262144,
+    "reasoning": {
+      "effort": "max",
+      "supportedEfforts": ["low", "medium", "high", "xhigh", "max"]
+    },
+    "vision": {"runtime": "tencent", "upstreamModel": "minimax-m4"}
+  },
   "goldencode": {
     "displayName": "GoldenCode",
     "runtime": "pool",

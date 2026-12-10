@@ -1283,6 +1283,18 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
     CREATE INDEX idx_trial_orders_pending_phone ON billing_trial_orders(phone_hash) WHERE status='pending';
     CREATE INDEX idx_trial_orders_subject ON billing_trial_orders(subject_id);
   `, logger);
+  if (columnExists(db, "access_credentials", "allowed_public_models_json")) {
+    // Extend the previous standard Desktop set, including legacy unclassified keys.
+    applyMigration(db, 50, `
+      UPDATE access_credentials
+         SET allowed_public_models_json = '["goldencode","goldencode-d","goldencode-flash","medcode-m","goldencode-local"]'
+       WHERE credential_class IN ('desktop', 'unknown') AND revoked_at IS NULL
+         AND json_valid(allowed_public_models_json)
+         AND json_array_length(allowed_public_models_json) = 4
+         AND (SELECT count(DISTINCT value) FROM json_each(allowed_public_models_json)
+               WHERE value IN ('goldencode','goldencode-d','goldencode-flash','goldencode-local')) = 4;
+    `, logger);
+  }
 }
 
 export function migrateClientEventsSchema(db: DatabaseSync): void {
