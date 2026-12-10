@@ -2,7 +2,7 @@
 "use strict";
 
 const { createHash, randomUUID } = require("node:crypto");
-const { chmodSync, existsSync, statSync } = require("node:fs");
+const { chmodSync, createReadStream, existsSync, statSync } = require("node:fs");
 const { DatabaseSync, backup } = require("node:sqlite");
 
 const FORMAT = "codex_gateway_control_state.v1";
@@ -622,8 +622,10 @@ async function main() {
     }
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
+      // Pin one WAL snapshot so concurrent usage writes cannot restart the copy.
+      db.exec("BEGIN");
       validateDatabaseSchema(db);
-      await backup(db, output);
+      await backup(db, output, { rate: 1024 });
     } finally {
       db.close();
     }
@@ -631,10 +633,11 @@ async function main() {
     const snapshot = new DatabaseSync(output, { readOnly: true });
     try {
       const integrity = assertDatabaseHealthy(snapshot);
-      const bytes = require("node:fs").readFileSync(output);
+      const digest = createHash("sha256");
+      for await (const chunk of createReadStream(output)) digest.update(chunk);
       process.stdout.write(JSON.stringify({
         size_bytes: statSync(output).size,
-        sha256: sha256(bytes),
+        sha256: digest.digest("hex"),
         integrity
       }));
     } finally {
