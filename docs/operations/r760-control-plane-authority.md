@@ -140,6 +140,22 @@ existing backup and integrity gates
 still apply. New purchases and renewals read the updated Plan; existing grants
 retain their snapshots. Migrating existing grants is a separate operation.
 
+## Raise internal high-quota daily and monthly allowances
+
+Preview the change on R760, then apply the reviewed revision.
+
+```powershell
+python scripts/manage-r760-gateway-control.py --what-if -- raise-internal-token-limits "<reason>"
+python scripts/manage-r760-gateway-control.py -- raise-internal-token-limits "<reason>" <preview-revision>
+```
+
+The standard, image and elevated image plans have floors of 100,000,000 tokens
+per day and 1,000,000,000 tokens per month. The operation updates the three
+templates and their unexpired active, paused and scheduled grants in one
+transaction. It preserves higher or unlimited allowances, usage and credits.
+New grants inherit the plan. When an expired account is reactivated, its new
+period receives at least the plan's current daily and monthly allowances.
+
 ## Explicitly authorized one-off Free total reset
 
 The Billing quota-reset API currently accepts minute/day/month windows; those

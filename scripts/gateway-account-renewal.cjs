@@ -90,7 +90,8 @@ function assessRenewal(db, input, now) {
     const source = state.entitlements.find(e => e.id === item.entitlementId);
     check(source && ['active','scheduled','expired'].includes(source.state) && source.period_end, 'Expected a finite active, scheduled or expired source entitlement');
     check(source.plan_id.startsWith('plan_internal_') && !source.team_seat_id, 'Use the billing or team workflow for non-internal plans');
-    check(state.plans.find(p => p?.id === source.plan_id)?.state === 'active', 'Source plan is not active');
+    const plan = state.plans.find(p => p?.id === source.plan_id);
+    check(plan?.state === 'active', 'Source plan is not active');
     const policy = JSON.parse(source.policy_snapshot_json);
     const features = JSON.parse(source.feature_policy_snapshot_json);
     const scopes = JSON.parse(source.scope_allowlist_json);
@@ -144,9 +145,19 @@ function assessRenewal(db, input, now) {
         check(e.period_end && timestamp(e.period_end) <= now.getTime(), 'Cannot expire a live entitlement');
         changes.push(change('entitlements',e,{state:'expired'}));
       }
+      let renewedPolicy = source.policy_snapshot_json;
+      if (mode === 'reactivate' && ['plan_internal_high_quota_v1', 'plan_internal_high_quota_image_v1',
+          'plan_internal_elevated_quota_image_v1'].includes(source.plan_id)) {
+        const template = JSON.parse(plan.policy_json);
+        const next = { ...policy };
+        for (const field of ['tokensPerDay', 'tokensPerMonth']) {
+          next[field] = policy[field] == null || template[field] == null ? null : Math.max(policy[field], template[field]);
+        }
+        renewedPolicy = JSON.stringify(next);
+      }
       renewedId='ent_' + hash([input.operationId,item.subjectId]).slice(0,32);
       check(!state.entitlements.some(e => e.id === renewedId), 'Renewal entitlement ID already exists without its receipt');
-      const row={id:renewedId,subject_id:item.subjectId,plan_id:source.plan_id,policy_snapshot_json:source.policy_snapshot_json,
+      const row={id:renewedId,subject_id:item.subjectId,plan_id:source.plan_id,policy_snapshot_json:renewedPolicy,
         feature_policy_snapshot_json:source.feature_policy_snapshot_json,scope_allowlist_json:source.scope_allowlist_json,
         period_kind:'one_off',period_start:start,period_end:item.expiresAt,state:mode === 'append' ? 'scheduled' : 'active',
         team_seat_id:null,created_at:now.toISOString(),cancelled_at:null,cancelled_reason:null,notes:input.reason};

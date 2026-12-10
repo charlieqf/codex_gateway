@@ -136,7 +136,8 @@ test('stale preview rejects changed control state but ordinary current-period us
 
 test('expired account renewal requires an explicit start, preserves old usage and revives unrevoked credentials',async t=>{
   const {db,input}=await fixture(t,1);const past='2026-11-10T00:00:00.000Z';
-  db.prepare('UPDATE entitlements SET period_end=?').run(past);
+  const oldPolicy = JSON.stringify({...JSON.parse(POLICY), tokensPerDay:20_000_000, tokensPerMonth:2_000_000_000});
+  db.prepare('UPDATE entitlements SET period_end=?,policy_snapshot_json=?').run(past,oldPolicy);
   db.prepare('UPDATE access_credentials SET expires_at=?').run(past);
   db.prepare('UPDATE unified_client_keys SET expires_at=?').run(past);
   assert.throws(()=>runAccountOperation(db,input,NOW),/explicit start/);
@@ -144,6 +145,10 @@ test('expired account renewal requires an explicit start, preserves old usage an
   const usage=dump(db,'entitlement_token_windows');
   const result=runAccountOperation(db,prepare(db,input),NOW);
   assert.equal(result.accounts[0].mode,'reactivate');
+  const snapshot = id => db.prepare('SELECT policy_snapshot_json FROM entitlements WHERE id=?').get(id).policy_snapshot_json;
+  assert.equal(snapshot('e1'),oldPolicy);
+  assert.deepEqual(JSON.parse(snapshot(result.accounts[0].entitlement_id)),
+    {...JSON.parse(oldPolicy),tokensPerDay:JSON.parse(POLICY).tokensPerDay});
   assert.equal(db.prepare("SELECT state FROM entitlements WHERE id='e1'").get().state,'expired');
   assert.equal(db.prepare('SELECT state FROM entitlements WHERE id=?').get(result.accounts[0].entitlement_id).state,'active');
   assert.equal(dump(db,'entitlement_token_windows'),usage);

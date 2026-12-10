@@ -3,9 +3,12 @@ const { DatabaseSync } = require('node:sqlite');
 const { createHash, randomUUID } = require('node:crypto');
 
 const PLAN_IDS = ['plan_internal_high_quota_v1', 'plan_internal_high_quota_image_v1'];
+const HIGH_QUOTA_PLANS = [...PLAN_IDS, 'plan_internal_elevated_quota_image_v1'];
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-function raiseInternalDailyLimits(db, input) {
+function updateInternalLimits(db, input, raiseMonthly) {
+  const planIds = raiseMonthly ? HIGH_QUOTA_PLANS : PLAN_IDS;
+  const operation = raiseMonthly ? 'raise-internal-token-limits' : 'raise-internal-daily-limits';
   if (typeof input.apply !== 'boolean' || typeof input.reason !== 'string' ||
       !input.reason.trim() || input.reason.length > 500 ||
       (input.apply && !/^[a-f0-9]{64}$/.test(input.expectedRevision))) {
@@ -21,39 +24,57 @@ function raiseInternalDailyLimits(db, input) {
     const plans = readPlans();
     const entitlements = readEntitlements();
     const credentials = readCredentials();
-    const selectedPlans = PLAN_IDS.map(id => {
+    const selectedPlans = planIds.map(id => {
       const plan = plans.find(p => p.id === id && p.state === 'active');
       if (!plan) throw new Error('Active internal plan missing');
       return plan;
     });
     // Include scheduled renewals and paused grants, even for disabled accounts.
     // Cancelled/expired grants remain historical records.
-    const eligible = entitlements.filter(e => PLAN_IDS.includes(e.plan_id) &&
+    const eligible = entitlements.filter(e => planIds.includes(e.plan_id) &&
       ['active', 'paused', 'scheduled'].includes(e.state) && (!e.period_end || e.period_end > now));
     const internalSubjects = new Set(eligible.map(e => e.subject_id));
     const internalCredentials = credentials.filter(c => internalSubjects.has(c.subject_id) && c.revoked_at === null);
-    const revision = hash({ plans: selectedPlans, entitlements: eligible, credentials: internalCredentials });
+    const revision = hash({ operation, plans: selectedPlans, entitlements: eligible, credentials: internalCredentials });
     if (input.expectedRevision !== undefined && input.expectedRevision !== revision) {
       throw new Error('Internal policies or entitlement cohort changed since preview');
     }
-    function change(row, column) {
-      const policy = JSON.parse(row[column]);
+    function targetPolicy(policy) {
+      if (raiseMonthly) {
+        const next = { ...policy };
+        for (const [field, floor] of [['tokensPerDay', 100_000_000], ['tokensPerMonth', 1_000_000_000]]) {
+          if (policy[field] === null) continue; // An unlimited allowance is already above the floor.
+          if (!Number.isSafeInteger(policy[field]) || policy[field] < 0) throw new Error('Invalid ' + field);
+          next[field] = Math.max(policy[field], floor);
+        }
+        return next;
+      }
       if (!Number.isSafeInteger(policy.tokensPerMonth) || policy.tokensPerMonth < 50000000 ||
           ![20000000, 50000000].includes(policy.tokensPerDay)) {
         throw new Error('Expected internal 20m/50m daily and sufficient monthly policy');
       }
-      return { before: row, after: { ...row, [column]: JSON.stringify({ ...policy, tokensPerDay: 50000000 }) } };
+      return { ...policy, tokensPerDay: 50000000 };
     }
-    const planChanges = selectedPlans.filter(p => JSON.parse(p.policy_json).tokensPerDay !== 50000000)
-      .map(p => change(p, 'policy_json'));
-    const entitlementChanges = eligible.filter(e => JSON.parse(e.policy_snapshot_json).tokensPerDay !== 50000000)
-      .map(e => change(e, 'policy_snapshot_json'));
-    // Validate monthly limits even when the daily limit is already 50m.
-    selectedPlans.forEach(p => change(p, 'policy_json'));
-    eligible.forEach(e => change(e, 'policy_snapshot_json'));
+    function changes(rows, column) {
+      return rows.flatMap(row => {
+        const before = JSON.parse(row[column]);
+        const after = targetPolicy(before);
+        if (before.tokensPerDay === after.tokensPerDay && before.tokensPerMonth === after.tokensPerMonth) return [];
+        return [{ before: row, after: { ...row, [column]: JSON.stringify(after) } }];
+      });
+    }
+    const planChanges = changes(selectedPlans, 'policy_json');
+    const entitlementChanges = changes(eligible, 'policy_snapshot_json');
     const credentialChanges = internalCredentials.flatMap(c => {
       const rate = c.rate_json ? JSON.parse(c.rate_json) : null;
       const daily = rate?.token?.tokensPerDay;
+      if (raiseMonthly) {
+        const monthly = rate?.token?.tokensPerMonth;
+        if ((daily != null && daily < 100_000_000) || (monthly != null && monthly < 1_000_000_000)) {
+          throw new Error('Credential override below new policy; review separately');
+        }
+        return [];
+      }
       if (daily === null || daily === undefined || (Number.isSafeInteger(daily) && daily >= 50000000)) return [];
       if (daily !== 20000000) throw new Error('Unexpected credential daily override; review separately');
       return [{ before: c, after: { ...c, rate_json: JSON.stringify({ ...rate,
@@ -69,13 +90,15 @@ function raiseInternalDailyLimits(db, input) {
       entitlements_changed: entitlementChanges.length,
       subjects_changed: new Set(entitlementChanges.map(c => c.before.subject_id)).size,
       credentials_changed: credentialChanges.length,
-      policies: selectedPlans.map(p => ({ plan_id: p.id,
-        monthly: JSON.parse(p.policy_json).tokensPerMonth, daily_after: 50000000,
-        entitlements_changed: entitlementChanges.filter(c => c.before.plan_id === p.id).length })),
-      monthly_limits_preserved: true, usage_preserved: true, credits_preserved: true
+      policies: selectedPlans.map(p => {
+        const target = targetPolicy(JSON.parse(p.policy_json));
+        return { plan_id: p.id, monthly: target.tokensPerMonth, daily_after: target.tokensPerDay,
+          entitlements_changed: entitlementChanges.filter(c => c.before.plan_id === p.id).length };
+      }),
+      ...(!raiseMonthly && { monthly_limits_preserved: true }), usage_preserved: true, credits_preserved: true
     };
     if (!input.apply) { db.exec('ROLLBACK'); return result; }
-    if (!planChanges.length && !entitlementChanges.length && !credentialChanges.length) throw new Error('Daily limits are already raised');
+    if (!planChanges.length && !entitlementChanges.length && !credentialChanges.length) throw new Error('Limits are already raised');
     // The write lock covers both templates and snapshots, including restoration
     // of the exact trigger. Any failure rolls back DDL, policy changes and audit.
     db.exec('DROP TRIGGER trg_plans_policy_immutable');
@@ -107,18 +130,22 @@ function raiseInternalDailyLimits(db, input) {
     const auditId = `audit_${randomUUID().replaceAll('-', '')}`;
     db.prepare(`INSERT INTO admin_audit_events (id,action,status,params_json,created_at) VALUES (?,?,?,?,?)`)
       .run(auditId, 'plan-token-policy-update', 'success', JSON.stringify({ ...result,
-        operation: 'raise-internal-daily-limits', reason: input.reason,
+        operation, reason: input.reason,
         plans: planChanges, entitlements: entitlementChanges, credentials: credentialChanges }), now);
     db.exec('COMMIT');
     return { ...result, audit_id: auditId, completed_at: now };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
-module.exports = { raiseInternalDailyLimits };
-if (process.env.R760_INTERNAL_DAILY_LIMITS_B64) {
-  const input = JSON.parse(Buffer.from(process.env.R760_INTERNAL_DAILY_LIMITS_B64, 'base64').toString('utf8'));
+const raiseInternalDailyLimits = (db, input) => updateInternalLimits(db, input, false);
+const raiseInternalTokenLimits = (db, input) => updateInternalLimits(db, input, true);
+module.exports = { raiseInternalDailyLimits, raiseInternalTokenLimits };
+const encoded = process.env.R760_INTERNAL_TOKEN_LIMITS_B64 || process.env.R760_INTERNAL_DAILY_LIMITS_B64;
+if (encoded) {
+  const input = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
   const db = new DatabaseSync('/var/lib/codex-gateway/gateway.db', { readOnly: !input.apply });
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000');
   if (!input.apply) db.exec('PRAGMA query_only=ON');
-  try { console.log(JSON.stringify(raiseInternalDailyLimits(db, input))); } finally { db.close(); }
+  try { console.log(JSON.stringify(updateInternalLimits(db, input, Boolean(process.env.R760_INTERNAL_TOKEN_LIMITS_B64)))); }
+  finally { db.close(); }
 }

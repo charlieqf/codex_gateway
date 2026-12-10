@@ -141,3 +141,35 @@ test('unexpected lower credential limit aborts; already higher credential limit 
     const before=rows(db,'access_credentials');apply(db);assert.deepEqual(rows(db,'access_credentials'),before);
   }finally{db.close();}
 });
+
+test('shared day and month floors apply to all three plan templates and eligible snapshots', () => {
+  const db = fixture();
+  try {
+    const elevated = 'plan_internal_elevated_quota_image_v1';
+    db.prepare('INSERT INTO plans VALUES (?,?,?,?)').run(elevated, 'active', JSON.stringify(policy(50_000_000, 1_000_000_000)), elevated);
+    db.prepare('INSERT INTO entitlements VALUES (?,?,?,?,?,?,?,?)')
+      .run('enhanced', 'enhanced', elevated, JSON.stringify(policy(100_000_000, 2_000_000_000)), 'active', '2020-01-01', null, 'keep');
+    db.prepare("UPDATE entitlements SET policy_snapshot_json=? WHERE id='scheduled'").run(JSON.stringify(policy(100_000_000)));
+    const run = require('./gateway-internal-daily-limits.cjs').raiseInternalTokenLimits;
+    const input = { apply: false, reason: 'Raise internal day and month allowances' };
+    assert.throws(() => run(db, input), /Credential override/);
+    db.exec("UPDATE access_credentials SET rate_json='{}' WHERE id='active'");
+    const before = rows(db, 'entitlements');
+    const unmodified = ['access_credentials', 'usage_fixture', 'credits_fixture'].map(table => [table, rows(db, table)]);
+    const p = run(db, input);
+    assert.equal(p.plans_changed, 3);
+    assert.equal(p.entitlements_changed, 3);
+    assert.deepEqual(rows(db, 'entitlements'), before);
+    run(db, {...input, apply:true, expectedRevision:p.revision});
+    for (const row of rows(db, 'plans').filter(p => p.id !== 'free')) {
+      assert.deepEqual(JSON.parse(row.policy_json), policy(100_000_000, 1_000_000_000));
+    }
+    for (const row of rows(db, 'entitlements')) {
+      if (['active','paused','scheduled'].includes(row.id)) assert.deepEqual(JSON.parse(row.policy_snapshot_json), policy(100_000_000, 1_000_000_000));
+      else assert.deepEqual(row, before.find(e => e.id === row.id));
+    }
+    for (const [table, original] of unmodified) assert.deepEqual(rows(db, table), original);
+    assert.equal(run(db, input).entitlements_changed, 0);
+    assert.equal(run(db, input).plans_changed, 0);
+  } finally { db.close(); }
+});

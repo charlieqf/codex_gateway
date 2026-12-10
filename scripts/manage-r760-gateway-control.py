@@ -40,6 +40,7 @@ GATEWAY_DB_PATH = "/var/lib/codex-gateway/gateway.db"
 BULK_USER_RPM_COMMAND = "ensure-user-rpm-minimum"
 PLAN_TOKEN_LIMITS_COMMAND = "set-plan-token-limits"
 INTERNAL_DAILY_LIMITS_COMMAND = "raise-internal-daily-limits"
+INTERNAL_TOKEN_LIMITS_COMMAND = "raise-internal-token-limits"
 INTERNAL_REQUEST_FLOOR_COMMAND = "raise-internal-request-floor"
 INTERNAL_IMAGE_GRANTS_COMMAND = "grant-internal-image-batch"
 PAID_DAILY_LIMITS_COMMAND = "remove-paid-daily-limits"
@@ -208,7 +209,7 @@ def validate_admin_args(admin_args: list[str]) -> tuple[str, str | None]:
         if len(admin_args) != 2 or not admin_args[1].strip():
             raise ManagementError("grant-internal-image-batch requires a reviewed JSON plan path.")
         return command, None
-    if command in (INTERNAL_DAILY_LIMITS_COMMAND, INTERNAL_REQUEST_FLOOR_COMMAND):
+    if command in (INTERNAL_DAILY_LIMITS_COMMAND, INTERNAL_TOKEN_LIMITS_COMMAND, INTERNAL_REQUEST_FLOOR_COMMAND):
         if len(admin_args) not in (2, 3) or not admin_args[1].strip() or len(admin_args[1]) > 500:
             raise ManagementError(f"{command} requires a reason and, for apply, the preview revision.")
         if len(admin_args) == 3 and not re.fullmatch(r"[a-f0-9]{64}", admin_args[2]):
@@ -425,13 +426,14 @@ def run_internal_image_grants(endpoint: RemoteGateway, args: argparse.Namespace,
 
 
 def run_internal_daily_limits(endpoint: RemoteGateway, args: argparse.Namespace, *, apply: bool) -> dict[str, Any]:
+    variable = "R760_INTERNAL_TOKEN_LIMITS_B64" if args.admin_args[0] == INTERNAL_TOKEN_LIMITS_COMMAND else "R760_INTERNAL_DAILY_LIMITS_B64"
     operation = {"reason": args.admin_args[1], "apply": apply}
     if len(args.admin_args) == 3:
         operation["expectedRevision"] = args.admin_args[2]
     payload = base64.b64encode(json.dumps(operation).encode("utf-8")).decode("ascii")
     completed = run_ssh(
         endpoint,
-        f"{docker_command(endpoint)} exec -i -w /app -e R760_INTERNAL_DAILY_LIMITS_B64={payload} "
+        f"{docker_command(endpoint)} exec -i -w /app -e {variable}={payload} "
         f"{shell_word(endpoint.container)} node -",
         stdin=Path(__file__).with_name("gateway-internal-daily-limits.cjs").read_text(encoding="utf-8"),
         timeout_seconds=args.timeout_seconds,
@@ -504,7 +506,7 @@ def execute(args: argparse.Namespace, *, batch: VerifiedControlBatch | None = No
         if not args.what_if and internal_grants.get("expectedRevision") != internal_grants_preview["revision"]:
             raise ManagementError("Apply requires the unchanged revision from --what-if.")
     internal_daily = None
-    if command == INTERNAL_DAILY_LIMITS_COMMAND:
+    if command in (INTERNAL_DAILY_LIMITS_COMMAND, INTERNAL_TOKEN_LIMITS_COMMAND):
         internal_daily = run_internal_daily_limits(r760, args, apply=False)
         if not args.what_if and (len(args.admin_args) != 3 or args.admin_args[2] != internal_daily["revision"]):
             raise ManagementError("Apply requires the unchanged revision from --what-if.")
@@ -593,7 +595,7 @@ def execute(args: argparse.Namespace, *, batch: VerifiedControlBatch | None = No
             authority_result = run_request_day_reset(r760, args, apply=True)
         elif internal_grants is not None:
             authority_result = run_internal_image_grants(r760, args, internal_grants, apply=True)
-        elif command == INTERNAL_DAILY_LIMITS_COMMAND:
+        elif command in (INTERNAL_DAILY_LIMITS_COMMAND, INTERNAL_TOKEN_LIMITS_COMMAND):
             authority_result = run_internal_daily_limits(r760, args, apply=True)
         elif command == INTERNAL_REQUEST_FLOOR_COMMAND:
             authority_result = run_internal_request_floor(r760, args, apply=True)
