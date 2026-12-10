@@ -33,7 +33,7 @@
 {
   "model": "medcode-m",
   "reasoning": {"effort": "medium"},
-  "input": [{"role": "user", "content": [
+  "input": [{"type": "message", "role": "user", "content": [
     {"type": "input_text", "text": "请读出截图中的四位数字。"},
     {"type": "input_image", "image_url": "data:image/png;base64,<PNG_BASE64>"}
   ]}],
