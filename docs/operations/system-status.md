@@ -1,5 +1,11 @@
 # System Status
 
+## MedCode M and GLM-5.3 three-provider routing (2026-12-10 Beijing)
+
+At 19:20 R760 deployed Gateway `745e3dc`. All 423 active desktop and legacy desktop credentials have access to `medcode-m`. Public requests confirmed Tencent MiniMax M4 text, image and tool support, five reasoning levels and the default of `max`. Three GLM-5.3 sessions each succeeded on their selected provider in one upstream attempt, covering Tencent, TianKuan and TokenSwitch. [Production verification](../archive/operations/medcode-m-release-2026-12-10.json)
+
+The first cutover rolled back when the synthetic desktop request omitted its client version. The corrected probe used Desktop beta.197. After the successful cutover, external health returned ready twice. SQLite schema 50 passed its integrity and foreign-key checks. [Desktop integration guide](../outbox/medcode-m-client-handoff-2026-12-10.zh-CN.md)
+
 ## Consecutive paid renewals (2026-12-10 Beijing)
 
 At 07:08 R760 deployed Gateway `fa97e57`. A public Billing smoke scheduled two successive monthly renewals. The current credential reported zero, one and two future paid periods while current usage stayed at 134 tokens. Replaying the second order preserved the count. Refunding that period reduced it to one. After rebooking, the first scheduled period activated at its actual start time and one period remained. The synthetic subject was disabled and its revoked credential returned HTTP 401. [Public request IDs and release evidence](../archive/operations/paid-renewal-release-2026-12-10.json)

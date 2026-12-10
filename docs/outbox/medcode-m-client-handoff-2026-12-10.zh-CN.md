@@ -1,6 +1,6 @@
 # MedEvidence 客户端接入 MedCode M
 
-截至北京时间 12 月 10 日 14:10，候选 Gateway 已用腾讯生产接口验收，生产切换正在等待业务空闲窗口。联调时以当前凭据的 `GET /v1/models` 出现 `medcode-m` 为准。
+北京时间 12 月 10 日 19:20，MedCode M 已在生产 Gateway 上线。公网验收已覆盖模型发现、文本、图片、工具调用和推理档位。上线时核对的 423 个有效桌面及兼容凭据均可访问。[生产验收记录](../archive/operations/medcode-m-release-2026-12-10.json)
 
 模型菜单显示 **MedCode M**，使用现有 `medcode` provider，请求模型 ID 为 `medcode-m`。Gateway 将文本、图片和工具请求发往腾讯 TokenHub 的 `minimax-m4`。桌面端刷新 `GET /v1/models` 后，按当前凭据返回的 ID 展示模型，并读取 `context_window`（1,000,000）和 `max_output_tokens`（262,144）。输入和输出共享上下文预算。
 
@@ -15,7 +15,7 @@
 
 ## 请求示例
 
-`POST /v1/chat/completions` 沿用现有桌面 Bearer 凭据。图片使用 `image_url`。
+模型发现和推理请求沿用桌面 Bearer 凭据，并在 `X-MedEvidence-Client-Version` 中传入实际客户端版本。已用 `2.0.0-beta.197` 验证。桌面凭据漏传版本会收到 HTTP 426 和 `client_upgrade_required`。`POST /v1/chat/completions` 的图片输入使用 `image_url`。
 
 ```json
 {"model":"medcode-m","reasoning_effort":"medium","messages":[{"role":"user","content":"请只回答 OK"}],"stream":true}
