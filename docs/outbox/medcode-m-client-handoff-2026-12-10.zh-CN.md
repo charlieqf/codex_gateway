@@ -27,6 +27,20 @@
 {"model":"medcode-m","reasoning":{"effort":"xhigh"},"input":"请只回答 OK","store":false,"stream":true}
 ```
 
+例如，使用 Responses 发送一张截图时，将下例的 `<PNG_BASE64>` 替换为实际截图的 Base64 内容。
+
+```json
+{
+  "model": "medcode-m",
+  "reasoning": {"effort": "medium"},
+  "input": [{"role": "user", "content": [
+    {"type": "input_text", "text": "请读出截图中的四位数字。"},
+    {"type": "input_image", "image_url": "data:image/png;base64,<PNG_BASE64>"}
+  ]}],
+  "stream": true
+}
+```
+
 ## 客户端改动和验收
 
 1. 在 `packages/schema/src/gateway-models.ts` 注册 `medcode-m`，让 `cloudVision` 识别该 ID，并为 `cloudEffort` 配置五档和默认值。
