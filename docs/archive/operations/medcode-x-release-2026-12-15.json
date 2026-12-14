@@ -1,0 +1,241 @@
+{
+  "revision": "8015bdb3f3ba6adfc0898f076d71f5f112d53d65",
+  "previous_revision": "745e3dc886ca65dd3a5cf2a7662508d056420120",
+  "image_id": "sha256:efc32e6e9e098699b8476c514cc4ffba2869ff120c4b2487d52cbaf079d306c6",
+  "deployed_at": "2026-12-14T20:09:04.721078+00:00",
+  "gateway_restarts": 0,
+  "other_containers_preserved": 3,
+  "db_backup": "20261214T200507Z",
+  "sqlite": {
+    "schema": 51,
+    "quick_check": "ok",
+    "foreign_key_violations": 0
+  },
+  "health": {
+    "samples": 56,
+    "states": {
+      "502": 3,
+      "503": 6,
+      "ready": 47
+    },
+    "first_failed_sample_to_next_ready_s": 9.17
+  },
+  "log_counts_by_level_since_cutover": {},
+  "active_code_credentials": [
+    {
+      "class": "desktop",
+      "credentials": 417,
+      "with_access": 417
+    },
+    {
+      "class": "unknown",
+      "credentials": 16,
+      "with_access": 16
+    }
+  ],
+  "local_tests_passed": 114,
+  "isolated_preflight_checks_passed": 10,
+  "tencent_direct": {
+    "http_200": [
+      "omitted",
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  "registry": {
+    "displayName": "MedCode X",
+    "runtime": "tencent",
+    "upstreamModel": "deepseek/deepseek-flash",
+    "contextWindow": 1024000,
+    "maxContextWindow": 1024000,
+    "upstreamContextWindow": 1024000,
+    "maxOutputTokens": 384000,
+    "reasoning": {
+      "effort": "high",
+      "supportedEfforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "legacyAliases": {
+        "none": "low",
+        "medium": "high"
+      }
+    },
+    "vision": {
+      "runtime": "tencent",
+      "upstreamModel": "deepseek/deepseek-flash"
+    }
+  },
+  "public_checks": [
+    {
+      "ids": [
+        "goldencode",
+        "goldencode-local",
+        "goldencode-d",
+        "goldencode-flash",
+        "medcode-m",
+        "medcode-x"
+      ]
+    },
+    {
+      "public": true,
+      "discovery": "medcode-x",
+      "context": 1024000,
+      "output": 384000
+    },
+    {
+      "label": "text-low",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-96d2329a-caa1-4168-9138-82ae92d36a11",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": "low",
+      "effective": "low",
+      "source": "request",
+      "tokens": 169
+    },
+    {
+      "label": "text-max",
+      "api": "responses",
+      "stream": true,
+      "http": 200,
+      "id": "req-311625e6-517c-4288-9b0b-36441476c98d",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": "max",
+      "effective": "max",
+      "source": "request",
+      "tokens": 177
+    },
+    {
+      "label": "text-high",
+      "api": "responses",
+      "stream": false,
+      "http": 200,
+      "id": "req-c18af53a-690d-409e-ab55-477ce175442e",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": "high",
+      "effective": "high",
+      "source": "request",
+      "tokens": 180
+    },
+    {
+      "label": "image-low",
+      "api": "chat/completions",
+      "stream": true,
+      "http": 200,
+      "id": "req-a7844751-1db0-45f9-ba64-01ccbc98e149",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": "low",
+      "effective": "low",
+      "source": "request",
+      "tokens": 437
+    },
+    {
+      "label": "image-max",
+      "api": "responses",
+      "stream": true,
+      "http": 200,
+      "id": "req-28798ac9-ac17-4602-b484-d18ceb038a5a",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": "max",
+      "effective": "max",
+      "source": "request",
+      "tokens": 499
+    },
+    {
+      "label": "text-default",
+      "api": "chat/completions",
+      "stream": true,
+      "http": 200,
+      "id": "req-9ec4c412-2733-4aa5-bfb2-1c630a621f10",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": null,
+      "effective": "high",
+      "source": "default",
+      "tokens": 177
+    },
+    {
+      "label": "tool-call",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-2b18bf7c-d7bf-4297-9db8-d2250faf57a2",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": "low",
+      "effective": "low",
+      "source": "request",
+      "tokens": 521
+    },
+    {
+      "label": "tool-result",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-d74d2bd5-3e7b-409a-a835-8fcc9eafb09b",
+      "error": null,
+      "model": "deepseek/deepseek-flash",
+      "runtime": "tencent",
+      "requested": "low",
+      "effective": "low",
+      "source": "request",
+      "tokens": 597
+    },
+    {
+      "label": "reject-xhigh",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 400,
+      "id": "req-2f59d6be-6ce8-4bf6-a35c-f8aeba8fdf7d",
+      "error": "unsupported_reasoning_effort",
+      "model": null,
+      "runtime": null,
+      "requested": "xhigh",
+      "effective": null,
+      "source": "request",
+      "tokens": null
+    },
+    {
+      "label": "reject-minimal",
+      "api": "responses",
+      "stream": false,
+      "http": 400,
+      "id": "req-208e8f0a-15bb-48b1-b5a4-ed072f4275af",
+      "error": "unsupported_reasoning_effort",
+      "model": null,
+      "runtime": null,
+      "requested": "minimal",
+      "effective": null,
+      "source": "request",
+      "tokens": null
+    },
+    {
+      "checks": 10,
+      "passed": true
+    },
+    {
+      "cleanup": true,
+      "active": 0,
+      "pending": 0,
+      "revokedHttp": 401
+    }
+  ],
+  "distinct_active_desktop_users_with_access": 433,
+  "successful_single_attempt_calls": 8
+}

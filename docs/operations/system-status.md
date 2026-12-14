@@ -1,5 +1,11 @@
 # System Status
 
+## MedCode X on Tencent (2026-12-15 Beijing)
+
+At 04:09 R760 deployed Gateway `8015bdb`. All 433 distinct users with active Desktop or legacy code credentials had access to `medcode-x`. The existing models kept their routes. Tencent lists `deepseek/deepseek-flash` as DeepSeek V4.1 Flash 1214 at release time. This is a rolling alias.
+
+Eight public text, image and tool requests succeeded in one Tencent attempt each. Two unsupported efforts returned HTTP 400. Public health recovered 9.17 seconds after the first failed sample. Schema 51 passed SQLite integrity and foreign-key checks. [Production verification](../archive/operations/medcode-x-release-2026-12-15.json) · [Desktop integration guide](../outbox/medcode-x-client-handoff-2026-12-15.zh-CN.md)
+
 ## MedCode M and GLM-5.3 three-provider routing (2026-12-10 Beijing)
 
 At 19:20 R760 deployed Gateway `745e3dc`. All 423 active desktop and legacy desktop credentials have access to `medcode-m`. Public requests confirmed Tencent MiniMax M4 text, image and tool support, five reasoning levels and the default of `max`. Three GLM-5.3 sessions each succeeded on their selected provider in one upstream attempt, covering Tencent, TianKuan and TokenSwitch. [Production verification](../archive/operations/medcode-m-release-2026-12-10.json)
