@@ -1294,6 +1294,15 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
          AND (SELECT count(DISTINCT value) FROM json_each(allowed_public_models_json)
                WHERE value IN ('goldencode','goldencode-d','goldencode-flash','goldencode-local')) = 4;
     `, logger);
+    applyMigration(db, 51, `
+      UPDATE access_credentials
+         SET allowed_public_models_json = '["goldencode","goldencode-d","goldencode-flash","medcode-m","medcode-x","goldencode-local"]'
+       WHERE credential_class IN ('desktop', 'unknown') AND revoked_at IS NULL
+         AND json_valid(allowed_public_models_json)
+         AND json_array_length(allowed_public_models_json) = 5
+         AND (SELECT count(DISTINCT value) FROM json_each(allowed_public_models_json)
+               WHERE value IN ('goldencode','goldencode-d','goldencode-flash','medcode-m','goldencode-local')) = 5;
+    `, logger);
   }
 }
 

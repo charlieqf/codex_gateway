@@ -33,11 +33,16 @@ describe("DeepSeek model entitlement migration", () => {
   });
 });
 
-describe.each([[45, "goldencode-d-long"], [47, "goldencode-flash"], [50, "medcode-m"]] as const)("Desktop model migration %i (%s)", (version, model) => {
+describe.each([
+  [45, "goldencode-d-long", []],
+  [47, "goldencode-flash", []],
+  [50, "medcode-m", ["goldencode-flash"]],
+  [51, "medcode-x", ["goldencode-flash", "medcode-m"]]
+] as const)("Desktop model migration %i (%s)", (version, model, extra) => {
   it("extends standard Desktop credentials only, preserves other fields and is idempotent", () => {
     const store = createSqliteStore({ path: ":memory:" });
     const now = new Date("2026-11-15T00:00:00Z");
-    const cloud = version === 50 ? ["goldencode", "goldencode-d", "goldencode-flash"] : ["goldencode", "goldencode-d"];
+    const cloud = ["goldencode", "goldencode-d", ...extra];
     const standard = [...cloud, "goldencode-local"];
     const extended = [...cloud, model, "goldencode-local"];
     const cases: Array<{ kind: CredentialClass; models: string[] | null; extend?: boolean; revoked?: boolean }> = [

@@ -8,7 +8,7 @@ const publicModelIdPattern = /^[a-z][a-z0-9._-]{0,63}$/;
 
 /** Standard Desktop choices; explicit service/model restrictions remain separate. */
 export const goldenCodeCloudModelIds = ["goldencode", "goldencode-d", "goldencode-flash"];
-export const desktopCloudPublicModelIds = [...goldenCodeCloudModelIds, "medcode-m"];
+export const desktopCloudPublicModelIds = [...goldenCodeCloudModelIds, "medcode-m", "medcode-x"];
 export const desktopPublicModelIds = [...desktopCloudPublicModelIds, "goldencode-local"];
 
 export function isGoldenCodeCloudModel(id: string): boolean {
