@@ -1,3 +1,4 @@
+import { usageModelId } from "@codex-gateway/core";
 import { createHash } from "node:crypto";
 import type {
   AccessCredentialRecord,
@@ -154,6 +155,12 @@ const defaultPublicModelIds = [
   "standard"
 ];
 const publicModelDisplayNames: Record<string, string> = {
+  medcode: "MedCode",
+  "medcode-d": "MedCode D",
+  "medcode-local": "MedCode Local",
+  "medcode-flash": "MedCode Flash",
+  "medcode-m": "MedCode M",
+  "medcode-x": "MedCode X",
   max: "Max",
   specialist: "Specialist",
   consultant: "Consultant",
@@ -1079,7 +1086,7 @@ function publicRealtimeRequest(
     scope: event.scope,
     provider: event.provider,
     upstream_account_id: event.upstreamAccountId,
-    public_model_id: canonicalPublicModelId(event.publicModelId),
+    public_model_id: usageModelId(event.publicModelId, event.startedAt.toISOString(), event.upstreamRuntime),
     upstream_runtime: event.upstreamRuntime ?? null,
     upstream_model: event.upstreamModel ?? null,
     session_alias: event.sessionId ? stableAlias("session", event.sessionId) : null,
@@ -1331,15 +1338,7 @@ function emptySeriesModelPoint(modelId: string): RealtimeTokenUsageSeriesModelPo
 }
 
 function modelIdForAggregation(modelId: string | null | undefined): string {
-  return canonicalPublicModelId(modelId) ?? "unknown";
-}
-
-function canonicalPublicModelId(modelId: string | null | undefined): string | null {
-  const normalized = modelId?.trim().toLowerCase();
-  if (!normalized) {
-    return null;
-  }
-  return normalized === "medcode" ? "max" : normalized;
+  return modelId ?? "unknown";
 }
 
 function alignedWindowStart(now: Date, windowSeconds: number, bucketSeconds: number): Date {

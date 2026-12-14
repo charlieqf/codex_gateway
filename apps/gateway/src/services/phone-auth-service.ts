@@ -9,6 +9,7 @@ import {
 import {
   checkAccessCredentialState,
   desktopPublicModelIds,
+  normalizePublicModelId,
   decryptSecret,
   encryptSecret,
   extractUnifiedClientKeyPrefix,
@@ -787,7 +788,7 @@ export class PhoneAuthService {
       unifiedKey.codexCredentialPrefix
     );
     const allowedPublicModelsReady =
-      credential?.allowedPublicModels?.includes("goldencode") === true ||
+      credential?.allowedPublicModels?.some(id => normalizePublicModelId(id) === "medcode") ||
       (!requireDesktopClass && credential?.allowedPublicModels === null);
     const medevidenceBaseUrl = normalizeBaseUrl(
       metadataString(unifiedKey.metadata, "medevidence_base_url")

@@ -125,6 +125,7 @@ export function openAIModelObject(model: PublicModelConfig, id?: string | number
     object: "model",
     created: 0,
     owned_by: "medcode",
+    ...(model.displayName.startsWith("MedCode") ? { display_name: model.displayName } : {}),
     context_window: model.contextWindow,
     max_context_window: model.maxContextWindow,
     max_output_tokens: model.maxOutputTokens,

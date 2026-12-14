@@ -28,8 +28,9 @@
     },
     "vision": {"runtime": "tencent", "upstreamModel": "minimax-m4"}
   },
-  "goldencode": {
-    "displayName": "GoldenCode",
+  "medcode": {
+    "aliases": ["goldencode"],
+    "displayName": "MedCode",
     "runtime": "pool",
     "contextWindow": 200000,
     "maxContextWindow": 200000,
@@ -62,8 +63,9 @@
       ]
     }
   },
-  "goldencode-d": {
-    "displayName": "GoldenCode DeepSeek",
+  "medcode-d": {
+    "aliases": ["goldencode-d"],
+    "displayName": "MedCode D",
     "runtime": "pool",
     "contextWindow": 1024000,
     "maxContextWindow": 1024000,
@@ -95,8 +97,9 @@
       ]
     }
   },
-  "goldencode-flash": {
-    "displayName": "GoldenCode Flash",
+  "medcode-flash": {
+    "aliases": ["goldencode-flash"],
+    "displayName": "MedCode Flash",
     "runtime": "pool",
     "contextWindow": 200000,
     "maxContextWindow": 200000,

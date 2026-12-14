@@ -3,12 +3,12 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { createSubtitleProvider } from "./provider.js";
-import type { SubtitleCleaner } from "./clean.js";
+import { isSubtitleModel, type SubtitleCleaner, type SubtitleModel } from "./clean.js";
 
 const prefix = "/gateway/subtitles/v1";
 export const isSubtitleRoute = (url: string) => url.split("?", 1)[0]!.startsWith(prefix + "/");
 type Job = { id: string; owner: string; audio: string; created: number; status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "SUBMISSION_UNKNOWN"; task?: number; result?: Record<string, unknown> };
-type CleanInput = { job_id: string; version: string; model: "goldencode" | "goldencode-d"; core: { id: number; text: string; words: { id: number; text: string }[] }[]; before: string[]; after: string[]; glossary: { abbreviation: string; full: string }[]; repair?: { message: string; previous: object } };
+type CleanInput = { job_id: string; version: string; model: SubtitleModel; core: { id: number; text: string; words: { id: number; text: string }[] }[]; before: string[]; after: string[]; glossary: { abbreviation: string; full: string }[]; repair?: { message: string; previous: object } };
 const fail = (reply: FastifyReply, status: number, code: string) => reply.code(status).send({ error: { code } });
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
@@ -149,7 +149,7 @@ function validCleanInput(value: unknown): value is CleanInput {
   if (!value || typeof value !== "object") return false;
   const input = value as CleanInput;
   const texts = (items: unknown) => Array.isArray(items) && items.length <= 2 && items.every(text => typeof text === "string" && text.length <= 2000);
-  return (input.version === "medical-interview-1" || input.version === "medical-interview-2") && (input.model === "goldencode" || input.model === "goldencode-d") && typeof input.job_id === "string" && /^[a-f0-9]{32}$/.test(input.job_id) &&
+  return (input.version === "medical-interview-1" || input.version === "medical-interview-2") && isSubtitleModel(input.model) && typeof input.job_id === "string" && /^[a-f0-9]{32}$/.test(input.job_id) &&
     Array.isArray(input.core) && input.core.length > 0 && input.core.length <= 16 &&
     input.core.every(unit => unit && Number.isSafeInteger(unit.id) && unit.id >= 0 && typeof unit.text === "string" && Array.isArray(unit.words) && unit.words.length > 0 && unit.words.length <= 1000 && unit.words.every(word => word && Number.isSafeInteger(word.id) && word.id >= 0 && typeof word.text === "string" && word.text.length <= 200)) &&
     input.core.reduce((total, unit) => total + unit.text.length, 0) <= 2000 && texts(input.before) && texts(input.after) &&

@@ -3198,7 +3198,7 @@ describe("gateway phase 1 routes", () => {
           ? store.getAccessCredentialByPrefix(unified.codexCredentialPrefix)
               ?.allowedPublicModels
           : null
-      ).toEqual(["goldencode", "goldencode-d", "goldencode-flash", "medcode-m", "medcode-x", "goldencode-local"]);
+      ).toEqual(["medcode", "medcode-d", "medcode-flash", "medcode-m", "medcode-x", "medcode-local"]);
       expect(upstreamV2Client.calls).toHaveLength(1);
       expect(upstreamV2Client.calls[0]).toMatchObject({
         externalProvider: "medevidence_backend",
@@ -17623,7 +17623,7 @@ describe("GoldenCode DeepSeek pool", () => {
             provider: new FakeProvider(), logger: false });
           try {
             // Keep the image in history while switching models, then send a text-only request.
-            for (const [index, model] of ["goldencode", "goldencode-d", "goldencode", "goldencode-d"].entries()) {
+            for (const [index, model] of ["goldencode", "goldencode-d", "medcode", "medcode-d"].entries()) {
               const hasImage = index < 3;
               const response = await app.inject({ method: "POST", url: `/v1/${api}`,
                 headers: { ...headers, "x-medcode-client-session-id": "cloud-vision-switch" },
@@ -17658,7 +17658,7 @@ describe("GoldenCode DeepSeek pool", () => {
                 expect(captured[index].body.store).toBe(false);
               }
               const event = store.listRequestEvents({ limit: 1 })[0];
-              expect(event).toMatchObject({ status: "ok", publicModelId: model,
+              expect(event).toMatchObject({ status: "ok", publicModelId: index % 2 ? "medcode-d" : "medcode",
                 provider: hasImage ? "xai" : "tencent", totalTokens: 9,
                 visionObservation: { wireImageCount: hasImage ? 1 : 0 } });
               const effective = effort === "none" || effort === "low" ? "low"
@@ -17703,7 +17703,7 @@ describe("GoldenCode DeepSeek pool", () => {
         expect(call.body.model).toBe("deepseek-v4.1-flash-1017");
         expect(call.body.thinking).toEqual({ type: "enabled" });
       }
-      expect(store.listRequestEvents({ limit: 1 })[0]).toMatchObject({ publicModelId: publicModel });
+      expect(store.listRequestEvents({ limit: 1 })[0]).toMatchObject({ publicModelId: "medcode-d" });
       expect(store.database.prepare("SELECT count(*) n FROM token_reservations WHERE finalized_at IS NULL").get()).toMatchObject({ n: 0 });
     });
   });
@@ -17722,22 +17722,31 @@ describe("GoldenCode DeepSeek pool", () => {
   it("lists the independent cloud pools, preserves sticky routing and enforces credential restrictions", async () => {
     await runGoldenCodeFailoverFixture({ publicModel: "goldencode-d", first: "tiankuan", plain: true, recover: true }, async ({ app, headers, calls, store }) => {
       const models = await app.inject({ method: "GET", url: "/v1/models", headers });
-      expect(models.json().data.map((model: { id: string }) => model.id)).toEqual(["goldencode", "goldencode-d", "goldencode-flash"]);
-      for (let i = 0; i < 2; i++) {
-        const response = await app.inject({ method: "POST", url: "/v1/chat/completions", headers,
-          payload: { model: "goldencode-d", messages: [{ role: "user", content: "Reply OK" }], max_tokens: 64 } });
-        expect(response.statusCode).toBe(200);
-      }
-      expect(calls.map(call => call.runtime)).toEqual(["tiankuan", "tencent", "tencent"]);
+      expect(models.json().data.map((model: { id: string }) => model.id)).toEqual(["medcode-x", "medcode-m", "medcode", "medcode-d", "medcode-flash"]);
       const restrictedKey = issueAccessCredential({ subjectId: "subj_dev", label: "Restricted", scope: "code",
         expiresAt: new Date("2030-02-01T00:00:00Z"), allowedPublicModels: ["goldencode"], knownPublicModelIds: ["goldencode", "goldencode-d"] });
       store.insertAccessCredential(restrictedKey.record);
       const restrictedHeaders = { ...headers, authorization: `Bearer ${restrictedKey.token}` };
+      const desktop = { ...restrictedHeaders, "x-medevidence-client-version": "2.0.0-beta.203" };
+      for (const legacy of [true, false]) {
+        const clientHeaders = legacy ? desktop : { ...desktop, "x-medcode-model-ids": "medcode" };
+        const catalog = await app.inject({ method: "GET", url: "/v1/models", headers: clientHeaders });
+        const current = await app.inject({ method: "GET", url: "/gateway/credentials/current", headers: clientHeaders });
+        const prefix = legacy ? "goldencode" : "medcode";
+        expect(catalog.json().data).toContainEqual(expect.objectContaining({ id: prefix + "-d", display_name: "MedCode D" }));
+        expect(current.json().credential.allowed_public_models).toEqual([prefix]);
+      }
+      for (const model of ["goldencode-d", "medcode-d"]) {
+        const response = await app.inject({ method: "POST", url: "/v1/chat/completions", headers,
+          payload: { model, messages: [{ role: "user", content: "Reply OK" }], max_tokens: 64 } });
+        expect(response.statusCode).toBe(200);
+      }
+      expect(calls.map(call => call.runtime)).toEqual(["tiankuan", "tencent", "tencent"]);
       const restricted = await app.inject({ method: "GET", url: "/v1/models", headers: restrictedHeaders });
       // Discovery is a service catalog; credential restrictions apply at execution.
-      expect(restricted.json().data.map((model: { id: string }) => model.id)).toEqual(["goldencode", "goldencode-d", "goldencode-flash"]);
+      expect(restricted.json().data.map((model: { id: string }) => model.id)).toEqual(["medcode-x", "medcode-m", "medcode", "medcode-d", "medcode-flash"]);
       const denied = await app.inject({ method: "POST", url: "/v1/responses", headers: restrictedHeaders,
-        payload: { model: "goldencode-d", input: "Reply OK" } });
+        payload: { model: "medcode-d", input: "Reply OK" } });
       expect(denied.statusCode).toBe(403);
       expect(calls).toHaveLength(3);
     });
@@ -17840,7 +17849,7 @@ async function runGoldenCodeFailoverFixture(options: {
   const publicModel = options.publicModel ?? "goldencode";
   const cloudModels = JSON.parse(readFileSync(new URL("../../../config/gateway.goldencode.three-provider.example.json", import.meta.url), "utf8"));
   const config: ReturnType<typeof goldencodePoolConfig> = publicModel !== "goldencode"
-    ? cloudModels[publicModel] : goldencodePoolConfig();
+    ? cloudModels[publicModel.replace("goldencode", "medcode")] : goldencodePoolConfig();
   config.reasoning = { effort: "high" };
   config.pool.members = config.pool.members.filter((member) => (options.members ?? ["tencent", "tiankuan"]).includes(member.runtime));
   if (publicModel === "goldencode") {
@@ -17857,7 +17866,7 @@ async function runGoldenCodeFailoverFixture(options: {
   }
   try {
     await withTemporaryEnv({
-      MEDCODE_PUBLIC_MODELS_JSON: JSON.stringify(publicModel !== "goldencode" ? { ...cloudModels, [publicModel]: config } : { goldencode: config }),
+      MEDCODE_PUBLIC_MODELS_JSON: JSON.stringify(publicModel !== "goldencode" ? cloudModels : { goldencode: config }),
       MEDCODE_PUBLIC_MODEL_ID: publicModel !== "goldencode" ? "goldencode" : process.env.MEDCODE_PUBLIC_MODEL_ID,
       MEDCODE_TENCENT_TOKENHUB_API_KEY: "tencent-test-key", MEDCODE_TENCENT_TOKENHUB_BASE_URL: server.baseUrl,
       MEDCODE_TIANKUAN_API_KEY: "tiankuan-test-key", MEDCODE_TIANKUAN_BASE_URL: server.baseUrl,

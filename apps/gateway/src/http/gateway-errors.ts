@@ -189,7 +189,7 @@ export function chatCompletionErrorFromUnknown(err: unknown): GatewayError {
     ? err
     : new GatewayError({
         code: "service_unavailable",
-        message: "GoldenCode service is temporarily unavailable.",
+        message: "MedCode service is temporarily unavailable.",
         httpStatus: 503
       });
 }

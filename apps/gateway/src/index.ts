@@ -57,6 +57,7 @@ import {
   applyPrivateResponseHeaders,
   assertPhoneAuthVersionGateCompatibility,
   desktopVersionHeader,
+  legacyDesktopVersionHeader,
   desktopVersionGateError,
   isPhoneSessionRoute,
   resolveDesktopVersionGate,
@@ -449,6 +450,16 @@ export function buildGateway(options: GatewayOptions = {}) {
     id: model.id,
     aliases: model.aliases
   }));
+  // Existing Desktop builds filter discovery and credential grants by a closed set of IDs.
+  function clientModelId(request: FastifyRequest, id: string): string {
+    const model = publicModelRegistry.get(id);
+    if (!model) return id;
+    const desktop = request.headers[desktopVersionHeader] || request.headers[legacyDesktopVersionHeader];
+    if (desktop && request.headers["x-medcode-model-ids"] !== "medcode") {
+      return model.aliases.find(alias => alias === "goldencode" || alias.startsWith("goldencode-")) ?? model.id;
+    }
+    return model.id;
+  }
   const nativeSessionPublicModel = resolveNativeSessionPublicModel(
     publicModelRegistry,
     process.env
@@ -1066,7 +1077,7 @@ export function buildGateway(options: GatewayOptions = {}) {
         if (
           credential.allowedPublicModels === null ||
           credential.allowedPublicModels.length !== 1 ||
-          credential.allowedPublicModels[0] !== publicModel.id
+          !credentialAllowsPublicModel(credential.allowedPublicModels, publicModel.id, publicModelAliasGroups)
         ) {
           return sendOpenAIError(
             request,
@@ -1152,7 +1163,7 @@ export function buildGateway(options: GatewayOptions = {}) {
         return {
           schema_version: "research_llm_readiness.v1",
           request_id: request.id,
-          model: publicModel.id,
+          model: request.params.model,
           authorized: true
         };
       }
@@ -1356,7 +1367,7 @@ export function buildGateway(options: GatewayOptions = {}) {
           expires_at: credential.expiresAt?.toISOString() ?? null,
           rate: publicRatePolicy(credential.rate),
           ...(credential.allowedPublicModels
-            ? { allowed_public_models: credential.allowedPublicModels }
+            ? { allowed_public_models: credential.allowedPublicModels.map(id => clientModelId(request, id)) }
             : {}),
           ...(tokenPolicy ? { token: publicTokenPolicy(tokenPolicy) } : {})
         },
@@ -2359,11 +2370,11 @@ export function buildGateway(options: GatewayOptions = {}) {
     }
   );
 
-  app.get("/v1/models", async () => ({
+  app.get("/v1/models", async (request) => ({
     object: "list",
     data: publicModelRegistry
       .listAvailable(publicModelAvailability)
-      .map((model) => openAIModelObject(model))
+      .map((model) => openAIModelObject(model, clientModelId(request, model.id)))
   }));
 
   app.get<{ Params: { id: string } }>("/v1/models/:id", async (request, reply) => {

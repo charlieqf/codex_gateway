@@ -4,7 +4,10 @@ export interface PublicModelAliasGroup {
 }
 
 export const defaultPublicModelAliasGroups: PublicModelAliasGroup[] = [
-  { id: "max", aliases: ["medcode"] }
+  { id: "medcode", aliases: ["goldencode"] },
+  { id: "medcode-d", aliases: ["goldencode-d"] },
+  { id: "medcode-flash", aliases: ["goldencode-flash"] },
+  { id: "medcode-local", aliases: ["goldencode-local"] }
 ];
 
 export function normalizePublicModelId(
@@ -20,6 +23,17 @@ export function normalizePublicModelId(
     }
   }
   return id;
+}
+
+// Before the December rename, medcode was the public alias of the retired Codex Max route.
+export function usageModelId(
+  id: string | null | undefined,
+  date: string,
+  runtime: string | null | undefined,
+  groups: readonly PublicModelAliasGroup[] = defaultPublicModelAliasGroups
+): string | null {
+  if (id === "medcode" && (runtime === "codex" || (!runtime && date < "2026-12-14"))) return "max";
+  return normalizePublicModelId(id, groups);
 }
 
 export function publicModelFilterIds(

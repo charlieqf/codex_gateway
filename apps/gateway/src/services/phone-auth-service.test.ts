@@ -410,7 +410,7 @@ describe("PhoneAuthService", () => {
     expect(
       fixture.store.getAccessCredentialByPrefix(fixture.backing.record.prefix)
         ?.allowedPublicModels
-    ).toEqual(["goldencode", "goldencode-d", "goldencode-flash", "medcode-m", "medcode-x", "goldencode-local"]);
+    ).toEqual(["medcode", "medcode-d", "medcode-flash", "medcode-m", "medcode-x", "medcode-local"]);
     fixture.store.close();
   });
 });

@@ -1330,7 +1330,7 @@ program
   .option("--user <id>", "filter by user id; preferred alias for --subject-id")
   .option("--credential-id <id>", "filter by credential id")
   .option("--subject-id <id>", "filter by subject id")
-  .option("--model <public_model_id>", "filter by public model id; aliases such as medcode are folded into max")
+  .option("--model <public_model_id>", "filter by public model id; legacy goldencode IDs are folded into medcode IDs")
   .option("--runtime <runtime>", "filter by upstream runtime such as codex or openrouter")
   .option("--provider <provider>", "filter by provider kind")
   .option("--days <days>", "days to report when --since is omitted", parsePositiveInteger, 7)

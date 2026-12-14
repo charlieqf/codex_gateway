@@ -12,7 +12,7 @@ function model(id: string, visionReasoning: unknown = { effort: "medium" }) {
 }
 
 describe("public vision reasoning policy", () => {
-  it.each(["goldencode", "goldencode-d"].flatMap(id =>
+  it.each(["medcode", "medcode-d"].flatMap(id =>
     [undefined, "none", "low", "medium", "high", "max"].map(tier => ({ id, tier }))))(
     "preserves the public contract for $id $tier and caps vision max", ({ id, tier }) => {
       const vision = resolve(model(id), tier, id, "vision");
@@ -24,19 +24,19 @@ describe("public vision reasoning policy", () => {
     });
 
   it("rejects an unsupported public tier before applying a vision capability cap", () => {
-    expect(resolve(model("goldencode"), "xhigh", "goldencode", "vision")).toBeInstanceOf(GatewayError);
+    expect(resolve(model("medcode"), "xhigh", "medcode", "vision")).toBeInstanceOf(GatewayError);
   });
 
   it("chooses the nearest lower tier and never upgrades a request or an alias", () => {
-    const sparse = model("goldencode-d", { effort: "medium", supportedEfforts: ["none", "medium"] });
+    const sparse = model("medcode-d", { effort: "medium", supportedEfforts: ["none", "medium"] });
     expect(resolve(sparse, "low", sparse.id, "vision")).toMatchObject({ effective: "none" });
     expect(resolve(sparse, "high", sparse.id, "vision")).toMatchObject({ effective: "medium" });
-    const upwardAlias = model("goldencode-d", { effort: "high", supportedEfforts: ["none", "high"], legacyAliases: { low: "high" } });
+    const upwardAlias = model("medcode-d", { effort: "high", supportedEfforts: ["none", "high"], legacyAliases: { low: "high" } });
     expect(resolve(upwardAlias, "low", upwardAlias.id, "vision")).toMatchObject({ effective: "none" });
   });
 
   it.each(["low", undefined])("returns the complete recovery contract when no lower tier exists: %s", (requested) => {
-    const sparse = model("goldencode-d", { effort: "medium", supportedEfforts: ["medium", "high"] });
+    const sparse = model("medcode-d", { effort: "medium", supportedEfforts: ["medium", "high"] });
     sparse.reasoning!.effort = "low";
     expect(resolve(sparse, requested, sparse.id, "vision")).toMatchObject({
       code: "unsupported_reasoning_effort", httpStatus: 400, contractVersion: 1,
@@ -46,7 +46,7 @@ describe("public vision reasoning policy", () => {
   });
 
   it("uses vision capabilities for a Codex text runtime without an explicit vision list", () => {
-    const codex = model("goldencode-d");
+    const codex = model("medcode-d");
     codex.id = "custom-codex";
     codex.runtime = "codex";
     expect(resolve(codex, undefined, codex.id, "vision")).toMatchObject({ requested: null, effective: "high", source: "default" });
@@ -54,13 +54,13 @@ describe("public vision reasoning policy", () => {
   });
 
   it("respects explicit capability lists, snake-case aliases, and inherited reasoning", () => {
-    const custom = model("goldencode-d", { effort: "xhigh", supported_efforts: ["low", "xhigh"] });
+    const custom = model("medcode-d", { effort: "xhigh", supported_efforts: ["low", "xhigh"] });
     expect(resolve(custom, "max", custom.id, "vision")).toMatchObject({ effective: "xhigh", normalizationReason: "vision_capability" });
-    const native = model("goldencode-d", { effort: "high", supportedEfforts: ["low", "high", "max"] });
+    const native = model("medcode-d", { effort: "high", supportedEfforts: ["low", "high", "max"] });
     expect(resolve(native, "max", native.id, "vision")).toMatchObject({ effective: "max", normalized: false });
-    const alias = model("goldencode-d", { effort: "high", supported_efforts: ["low", "high"], legacy_aliases: { max: "low" } });
+    const alias = model("medcode-d", { effort: "high", supported_efforts: ["low", "high"], legacy_aliases: { max: "low" } });
     expect(resolve(alias, "max", alias.id, "vision")).toMatchObject({ effective: "low" });
-    const inherited = model("goldencode-d", null);
+    const inherited = model("medcode-d", null);
     expect(inherited.vision!.reasoning).toEqual(inherited.reasoning);
     expect(resolve(inherited, "max", inherited.id, "vision")).toMatchObject({ effective: "max", normalized: false });
   });

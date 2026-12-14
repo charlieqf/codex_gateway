@@ -8,6 +8,7 @@ import {
 import {
   GatewayError,
   desktopCloudPublicModelIds,
+  normalizePublicModelId,
   isRecord,
   type MessageImageInput
 } from "@codex-gateway/core";
@@ -50,7 +51,7 @@ export interface ResponsesResult {
 
 export function parseResponsesRequest(
   body: unknown,
-  requiredModel: string | readonly string[] = desktopCloudPublicModelIds,
+  requiredModel?: string | readonly string[],
   observation?: VisionObservation
 ): ParsedResponsesRequest | GatewayError {
   if (!isRecord(body)) {
@@ -61,8 +62,9 @@ export function parseResponsesRequest(
   if (!model) {
     return invalidRequest("model must be a non-empty string.");
   }
-  const allowedModels = typeof requiredModel === "string" ? [requiredModel] : requiredModel;
-  if (!allowedModels.includes(model)) {
+  const allowedModels = typeof requiredModel === "string" ? [requiredModel] : requiredModel ?? desktopCloudPublicModelIds;
+  const requested = requiredModel === undefined ? normalizePublicModelId(model) : model;
+  if (!requested || !allowedModels.includes(requested)) {
     return invalidRequest(`This Responses endpoint requires model=${allowedModels.join(" or ")}.`);
   }
 
@@ -443,7 +445,7 @@ function responsesContentText(
       continue;
     }
     if (part.type === "input_file") {
-      parts.push("\n[File attachment omitted: GoldenCode cannot access file content.]\n");
+      parts.push("\n[File attachment omitted: MedCode cannot access file content.]\n");
       continue;
     }
     return unsupportedParameter(
@@ -753,7 +755,7 @@ function unsupportedParameter(parameter: string, message: string): GatewayError 
 function upstreamShapeError(): GatewayError {
   return new GatewayError({
     code: "service_unavailable",
-    message: "GoldenCode returned an invalid compatibility response.",
+    message: "MedCode returned an invalid compatibility response.",
     httpStatus: 503
   });
 }

@@ -5,12 +5,18 @@ import { createStatelessSession } from "../services/chat-request-shaping.js";
 import type { PublicModelRegistry } from "../services/public-model-registry.js";
 import { CLEANUP_RULES } from "./rules.js";
 
-export type SubtitleCleaner = (model: "goldencode" | "goldencode-d", input: unknown, context: GatewayRequestContext) => Promise<unknown>;
+const subtitleModels = ["medcode", "medcode-d", "goldencode", "goldencode-d"] as const;
+export type SubtitleModel = typeof subtitleModels[number];
+export function isSubtitleModel(id: unknown): id is SubtitleModel {
+  return subtitleModels.some(model => model === id);
+}
+
+export type SubtitleCleaner = (model: SubtitleModel, input: unknown, context: GatewayRequestContext) => Promise<unknown>;
 
 export function createSubtitleCleaner(registry: PublicModelRegistry, dispatcher: ChatRuntimeDispatcher): SubtitleCleaner {
   return async (selected, input, context) => {
     const model = registry.get(selected);
-    if (!model?.enabled || !["goldencode", "goldencode-d"].includes(model.id)) throw new Error("subtitle_model_unavailable");
+    if (!model?.enabled || !isSubtitleModel(model.id)) throw new Error("subtitle_model_unavailable");
     if (!credentialAllowsPublicModel(context.credential.allowedPublicModels, model.id, registry.models)) throw new Error("subtitle_model_not_allowed");
     // Bound reasoning for this editing task instead of inheriting a provider's maximum default.
     const runtime = dispatcher.begin({ model, modality: "text", reasoningEffort: "low", reasoningEffortSource: "request", subject: context.subject, scope: context.scope, affinityKey: "subtitle:" + context.subject.id, createSession: createStatelessSession });
@@ -26,7 +32,7 @@ export function createSubtitleCleaner(registry: PublicModelRegistry, dispatcher:
         message: CLEANUP_RULES + "\n\n待编辑材料 JSON：\n" + JSON.stringify(input),
         responseFormat: { type: "json_object" },
         // DeepSeek counts reasoning in completion tokens; retain the validated normal-model budget.
-        reasoningEffort: runtime.reasoningEffort, maximumOutputTokens: Math.min(selected === "goldencode-d" ? 32_768 : 6_000, runtime.limits.maxOutputTokens), signal: deadline.signal,
+        reasoningEffort: runtime.reasoningEffort, maximumOutputTokens: Math.min(selected.endsWith("-d") ? 32_768 : 6_000, runtime.limits.maxOutputTokens), signal: deadline.signal,
       })) {
         if (event.type === "error") {
           if (event.gatewayError) runtime.recordError(event.gatewayError);

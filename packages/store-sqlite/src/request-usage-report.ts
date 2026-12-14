@@ -1,6 +1,7 @@
 import {
   defaultPublicModelAliasGroups,
   normalizePublicModelId,
+  usageModelId,
   type RequestUsageReportInput,
   type RequestUsageReportRow
 } from "@codex-gateway/core";
@@ -134,13 +135,14 @@ export function normalizeAndAggregateRequestUsageRows(
   input: RequestUsageReportInput
 ): RequestUsageReportRow[] {
   const aliases = input.publicModelAliases ?? defaultPublicModelAliasGroups;
-  const requestedModel = input.publicModelId
-    ? normalizePublicModelId(input.publicModelId, aliases)
-    : null;
+  // Only reports wholly before the first GoldenCode traffic used medcode as a Max filter.
+  const requestedModel = input.publicModelId === "medcode" && input.until && input.until.toISOString() <= "2026-07-02T11:00:22.080Z"
+    ? "max"
+    : normalizePublicModelId(input.publicModelId, aliases);
   const normalizedRows = rows
     .map((row) => ({
       ...row,
-      publicModelId: normalizePublicModelId(row.publicModelId, aliases)
+      publicModelId: usageModelId(row.publicModelId, row.date, row.upstreamRuntime, aliases)
     }))
     .filter((row) => {
       if (requestedModel && row.publicModelId !== requestedModel) {

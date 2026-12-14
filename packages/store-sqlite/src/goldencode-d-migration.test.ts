@@ -87,6 +87,32 @@ describe.each([
   });
 });
 
+describe("MedCode ID migration", () => {
+  it("renames grants without expanding restricted credentials or duplicating aliases", () => {
+    const store = createSqliteStore({ path: ":memory:" });
+    const now = new Date("2026-12-15T00:00:00Z");
+    try {
+      store.upsertSubject({ id: "rename", label: "Rename", state: "active", createdAt: now });
+      const lists = [["goldencode", "goldencode-d", "goldencode-flash", "goldencode-local", "medcode-m", "medcode-x"],
+        ["custom", "goldencode-d", "medcode-d"], ["goldencode-local"], null];
+      for (const [i, list] of lists.entries()) {
+        store.insertAccessCredential(issueAccessCredential({
+          subjectId: "rename", scope: "code", label: String(i), credentialClass: i === 1 ? "service" : "desktop",
+          now, expiresAt: new Date("2027-01-01T00:00:00Z"), allowedPublicModels: list, knownPublicModelIds: list ?? []
+        }).record);
+      }
+      const rows = () => store.database.prepare("SELECT * FROM access_credentials ORDER BY label").all();
+      const before = rows();
+      store.database.exec("DELETE FROM schema_migrations WHERE version=52");
+      migrateGatewaySchema(store.database);
+      const expected = [["medcode", "medcode-d", "medcode-flash", "medcode-local", "medcode-m", "medcode-x"],
+        ["custom", "medcode-d"], ["medcode-local"], null];
+      expect(rows()).toEqual(before.map((row, i) => ({ ...row,
+        allowed_public_models_json: expected[i] ? JSON.stringify(expected[i]) : null })));
+    } finally { store.close(); }
+  });
+});
+
 describe("Retired long model migration", () => {
   it("removes only the retired permission across classes and preserves quotas and revocation", () => {
     const store = createSqliteStore({ path: ":memory:" });

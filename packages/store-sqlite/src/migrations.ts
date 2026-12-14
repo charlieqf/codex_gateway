@@ -1303,6 +1303,21 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
          AND (SELECT count(DISTINCT value) FROM json_each(allowed_public_models_json)
                WHERE value IN ('goldencode','goldencode-d','goldencode-flash','medcode-m','goldencode-local')) = 5;
     `, logger);
+    // Rename only existing grants. Keep the first occurrence for mixed old/new lists.
+    applyMigration(db, 52, `
+      UPDATE access_credentials
+         SET allowed_public_models_json = (
+           SELECT json_group_array(model) FROM (
+             SELECT CASE WHEN value IN ('goldencode','goldencode-d','goldencode-flash','goldencode-local')
+                         THEN 'medcode' || substr(value, 11) ELSE value END AS model
+               FROM json_each(allowed_public_models_json)
+              GROUP BY model ORDER BY min(key)
+           )
+         )
+       WHERE revoked_at IS NULL AND json_valid(allowed_public_models_json)
+         AND EXISTS (SELECT 1 FROM json_each(allowed_public_models_json)
+                      WHERE value IN ('goldencode','goldencode-d','goldencode-flash','goldencode-local'));
+    `, logger);
   }
 }
 

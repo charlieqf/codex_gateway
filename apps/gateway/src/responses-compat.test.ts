@@ -8,7 +8,7 @@ import {
 } from "./responses-compat.js";
 
 describe("Responses compatibility", () => {
-  it.each(["goldencode-d"])("accepts %s while retaining an explicitly pinned endpoint", (model) => {
+  it.each(["goldencode-d", "medcode-d", "medcode-flash", "medcode"])("accepts %s while retaining an explicitly pinned endpoint", (model) => {
     const body = { model, input: "Hello", reasoning: { effort: "low" } };
     expect(parseResponsesRequest(body)).toMatchObject({ chatRequest: { model, reasoningEffort: "low" } });
     expect(parseResponsesRequest(body, "goldencode")).toBeInstanceOf(GatewayError);
@@ -253,10 +253,10 @@ describe("Responses compatibility", () => {
     ]);
   });
 
-  it("rejects models other than GoldenCode on the public Responses route", () => {
+  it("rejects models outside the MedCode cloud catalog on the public Responses route", () => {
     const parsed = parseResponsesRequest({ model: "max", input: "hello" });
     expect(parsed).toBeInstanceOf(GatewayError);
-    expect((parsed as GatewayError).message).toContain("model=goldencode");
+    expect((parsed as GatewayError).message).toContain("model=medcode");
   });
 
   it("rejects stateful Responses parameters instead of silently ignoring them", () => {

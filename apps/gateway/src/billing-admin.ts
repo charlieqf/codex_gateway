@@ -2,7 +2,6 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
-  defaultPublicModelAliasGroups,
   desktopPublicModelIds,
   mergeEntitlementTokenPolicy,
   normalizeMainlandChinaPhone,
@@ -1877,28 +1876,11 @@ function publicUsageResult(
 }
 
 function billingPublicModels(publicModels: BillingPublicModel[] | undefined): BillingPublicModel[] {
-  const merged = new Map<string, BillingPublicModel>();
-  for (const group of defaultPublicModelAliasGroups) {
-    merged.set(group.id, {
-      id: group.id,
-      aliases: [...(group.aliases ?? [])],
-      displayName: group.id === "max" ? "Max" : group.id
-    });
-  }
-  for (const model of publicModels ?? []) {
-    const aliasTarget = Array.from(merged.values()).find((candidate) =>
-      candidate.aliases?.includes(model.id)
-    );
-    if (aliasTarget && aliasTarget.id !== model.id) {
-      merged.set(aliasTarget.id, {
-        ...aliasTarget,
-        aliases: Array.from(new Set([...(aliasTarget.aliases ?? []), model.id, ...(model.aliases ?? [])]))
-      });
-      continue;
-    }
-    merged.set(model.id, model);
-  }
-  return Array.from(merged.values());
+  // Max is still a historical reporting category. Current aliases belong to the live registry.
+  const models = (publicModels ?? []).filter(model => !(model.id === "medcode" && model.displayName === "Max"));
+  return models.some(model => model.id === "max")
+    ? models
+    : [{ id: "max", displayName: "Max", aliases: [] }, ...models];
 }
 
 function renderBillingUsagePage(input: { publicModels: BillingPublicModel[] }): string {

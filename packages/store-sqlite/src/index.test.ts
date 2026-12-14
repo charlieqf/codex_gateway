@@ -1369,6 +1369,23 @@ describe("SqliteGatewayStore", () => {
       attemptPurposeMissing: 3
     });
     expect(aliasFilteredRows).toMatchObject(rows);
+
+    for (const id of ["goldencode", "medcode"]) {
+      store.insertRequestEvent({
+        ...base, requestId: "req_" + id, publicModelId: id, upstreamRuntime: "tencent",
+        upstreamModel: "glm-5.3", startedAt: new Date(id === "goldencode" ? "2026-11-12T00:01:00Z" : "2026-12-15T00:01:00Z"),
+        promptTokens: 4, completionTokens: 1, totalTokens: 5
+      });
+    }
+    const combined = { ...input, until: new Date("2026-12-16T00:00:00Z") };
+    expect(store.reportRequestUsage(combined)).toHaveLength(2);
+    expect(store.reportRequestUsage({ ...input, publicModelId: "medcode", until: new Date("2026-12-01") }))
+      .toMatchObject([{ publicModelId: "medcode", requests: 1, totalTokens: 5 }]);
+    for (const id of ["goldencode", "medcode"]) {
+      expect(store.reportRequestUsage({ ...combined, publicModelId: id })).toMatchObject([
+        { publicModelId: "medcode", requests: 2, totalTokens: 10 }
+      ]);
+    }
     store.close();
   });
 
