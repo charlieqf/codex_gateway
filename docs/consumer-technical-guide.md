@@ -1,6 +1,6 @@
-# GoldenCode Gateway 消费者技术说明
+# MedCode Gateway 消费者技术说明
 
-版本日期：2026-11-15。
+版本日期：2026-12-15。
 
 本文是客户端接入的当前最小合同。历史 MedCode/Azure 试用细节保留在
 Git 历史和设计文档中，不再作为接入依据。
@@ -18,24 +18,25 @@ baseURL: https://goldencode.instmarket.com.au:1443/v1
 Authorization: Bearer <API_KEY>
 ```
 
-模型列表以 `GET /v1/models` 为准。当前公共文本模型：
+模型列表以 `GET /v1/models` 为准。桌面端保留实际版本头，读取模型列表和 `GET /gateway/credentials/current` 时均发送 `X-MedCode-Model-Ids: medcode`。未带新命名请求头的旧桌面端继续接收兼容 ID。详见[模型 ID 对照及升级步骤](./outbox/medcode-ids-client-handoff-2026-12-15.zh-CN.md)。
 
 | model | 用途 | context/output |
 | --- | --- | --- |
-| `goldencode` | Tencent GLM-5.3 云端路由 | 以 `/v1/models` 返回值为准 |
-| `goldencode-d` | DeepSeek 云端池，腾讯／天宽文本路由均为 `deepseek-v4.1-flash-1017` | 文本总上下文 1,024,000 / 最多生成 128,000 tokens；含图片请求仍按视觉路由限制 |
-| `goldencode-flash` | 腾讯与天宽按会话分流，支持文本、图片和原生工具调用，默认推理强度 `low` | 文本和图片均为 200,000 上下文 / 最多 128,000 输出 tokens |
+| `medcode` | MedCode，GLM-5.3 云端池 | 以 `/v1/models` 返回值为准 |
+| `medcode-d` | DeepSeek 云端池，腾讯／天宽文本路由均为 `deepseek-v4.1-flash-1017` | 文本总上下文 1,024,000 / 最多生成 128,000 tokens；含图片请求仍按视觉路由限制 |
+| `medcode-flash` | 腾讯与天宽按会话分流，支持文本、图片和原生工具调用，默认推理强度 `low` | 文本和图片均为 200,000 上下文 / 最多 128,000 输出 tokens |
+| `medcode-m` | MedCode M，腾讯 MiniMax M4 | 以 `/v1/models` 返回值为准 |
 | `medcode-x` | [MedCode X](./outbox/medcode-x-client-handoff-2026-12-15.zh-CN.md)，仅腾讯 DeepSeek Flash，支持文本、图片、工具及 `low`、`high`（默认）、`max` | 文本和图片共享 1,024,000 上下文，最多输出 384,000 tokens |
-| `goldencode-local` | R760 Qwen3.8-27B-FP8 | 32,768 / 最多 8,192 tokens |
+| `medcode-local` | R760 Qwen3.8-27B-FP8 | 32,768 / 最多 8,192 tokens |
 
 公共图片模型名是 `medcode-image-default`，通过
 `POST /gateway/images/generations` 调用。
 
 ### DeepSeek 长文档能力
 
-直接使用现有 `goldencode-d`；文本总上下文升级为 1,024,000 token，最大生成仍为 128,000 token。
+直接使用现有 `medcode-d`；文本总上下文升级为 1,024,000 token，最大生成仍为 128,000 token。
 腾讯和天宽均固定 `deepseek-v4.1-flash-1017`，保留会话优先的 HRW 分配、故障恢复及工具交付策略。
-Chat Completions、Responses、流式响应及原生工具调用继续使用原模型 ID。
+Chat Completions、Responses、流式响应及原生工具调用统一使用 `medcode-d`。
 已有视觉路由保持原样，含图片请求的总上下文仍为 200,000 token，最大生成为 128,000 token。
 尚未被业务接入的 `goldencode-d-long` 已撤销；模型目录、标准签发及现有凭据不再包含该 ID。
 合计上下文不是纯正文容量：系统提示、历史、工具定义和输出（包括推理）都需要预算。
@@ -44,8 +45,8 @@ Chat Completions、Responses、流式响应及原生工具调用继续使用原�
 Gateway 不会自动裁剪云端文本输入或保证满窗口仍有完整输出额度；上游超限会返回错误。
 达到生成长度限制也不能当作完整提取成功，调用方必须检查终态。
 
-标准 Desktop 凭据继续包含原来的三个模型 ID；不需要新增模型选择项或更换密钥。
-已持有 `goldencode-d` 权限的客户端应刷新 `/v1/models`，核对动态上下文预算及压缩阈值是否生效。
+标准 Desktop 凭据可访问上述六个模型，无需更换密钥。
+已持有 `medcode-d` 权限的客户端应刷新 `/v1/models`，核对动态上下文预算及压缩阈值是否生效。
 移除旧 long 权限不会给其他受限凭据增加权限；套餐、余额和限流策略保持原样。
 模型容量还受账号额度约束；调用前读取 `/gateway/credentials/current` 的 `credential.token`，
 其中 `maxPromptTokensPerRequest`、`maxTotalTokensPerRequest` 和 `tokensPerMinute` 可能低于模型上限。
@@ -80,7 +81,7 @@ const client = new OpenAI({
 });
 
 const response = await client.chat.completions.create({
-  model: "goldencode",
+  model: "medcode",
   messages: [{ role: "user", content: "Reply with: ok" }]
 });
 ```
@@ -91,7 +92,7 @@ const response = await client.chat.completions.create({
 
 ## Local 上下文恢复合同
 
-`goldencode-local` 在生成前精确计算 prompt 与请求输出空间。超过
+`medcode-local` 在生成前精确计算 prompt 与请求输出空间。超过
 32,768 token 时返回 HTTP 413：
 
 ```json
@@ -156,7 +157,7 @@ provider body、私有源码、PHI 或不必要的本地文件内容。
 至少验证：
 
 1. credential 校验和 `/v1/models`；
-2. `goldencode` 非流式与流式文本；
+2. `medcode` 非流式与流式文本；
 3. function call、客户端工具执行和 follow-up；
 4. request ID 与错误展示；
 5. Local 413 压缩/单次重试（如果启用 Local）；

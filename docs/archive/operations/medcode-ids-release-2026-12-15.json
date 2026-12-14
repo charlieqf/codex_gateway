@@ -1,0 +1,263 @@
+{
+  "revision": "c9150fde3f0f05852099e1fc0c88a0d53b717635",
+  "previous_revision": "8015bdb3f3ba6adfc0898f076d71f5f112d53d65",
+  "image_id": "sha256:af89ea63d1446e4ef0ad11e203f345e8f6f68a445602c98f26f398d568b286cc",
+  "deployed_at": "2026-12-14T20:50:51.891772+00:00",
+  "gateway_restarts": 0,
+  "other_containers_preserved": 3,
+  "db_backup": "20261214T204747Z",
+  "sqlite": {
+    "schema": 52,
+    "quick_check": "ok",
+    "foreign_key_violations": 0
+  },
+  "health": {
+    "samples": 62,
+    "states": {
+      "502": 3,
+      "503": 7,
+      "ready": 52
+    },
+    "first_failed_sample_to_next_ready_s": 10.2
+  },
+  "log_counts_by_level_since_cutover": {},
+  "desktop_and_legacy_users": 433,
+  "grants_compared": 440,
+  "credentials": {
+    "code-desktop": {
+      "active": 417,
+      "all_six": 417
+    },
+    "code-unknown": {
+      "active": 16,
+      "all_six": 16
+    },
+    "medical-unknown": {
+      "active": 2,
+      "all_six": 2
+    },
+    "code-service": {
+      "active": 4,
+      "all_six": 0
+    },
+    "medical-service": {
+      "active": 1,
+      "all_six": 0
+    }
+  },
+  "isolated_preflight_checks_passed": 10,
+  "models": {
+    "medcode": {
+      "display_name": "MedCode",
+      "aliases": [
+        "goldencode"
+      ]
+    },
+    "medcode-local": {
+      "display_name": "MedCode Local",
+      "aliases": [
+        "goldencode-local"
+      ]
+    },
+    "medcode-d": {
+      "display_name": "MedCode D",
+      "aliases": [
+        "goldencode-d"
+      ]
+    },
+    "medcode-flash": {
+      "display_name": "MedCode Flash",
+      "aliases": [
+        "goldencode-flash"
+      ]
+    },
+    "medcode-m": {
+      "display_name": "MedCode M",
+      "aliases": []
+    },
+    "medcode-x": {
+      "display_name": "MedCode X",
+      "aliases": []
+    }
+  },
+  "public_checks": [
+    {
+      "legacy": true,
+      "ids": [
+        "goldencode",
+        "goldencode-local",
+        "goldencode-d",
+        "goldencode-flash",
+        "medcode-m",
+        "medcode-x"
+      ],
+      "allowed": [
+        "goldencode",
+        "goldencode-d",
+        "goldencode-flash",
+        "medcode-m",
+        "medcode-x",
+        "goldencode-local"
+      ]
+    },
+    {
+      "legacy": true,
+      "model": "goldencode",
+      "api": "responses",
+      "stream": true,
+      "http": 200,
+      "id": "req-9afff148-a37c-4e1e-abbf-4e9e78e26a76",
+      "error": null,
+      "recorded": "medcode",
+      "runtime": "tiankuan",
+      "upstream": "official/glm-5.3",
+      "tokens": 137
+    },
+    {
+      "legacy": true,
+      "model": "goldencode-local",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-0fd26756-43db-4388-b9b1-af6a83759ecb",
+      "error": null,
+      "recorded": "medcode-local",
+      "runtime": "local_openai",
+      "upstream": "qwen3.8-27b-fp8",
+      "tokens": 84
+    },
+    {
+      "legacy": true,
+      "model": "goldencode-d",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-687b0e08-569f-470f-bd9c-205876b5c323",
+      "error": null,
+      "recorded": "medcode-d",
+      "runtime": "tiankuan",
+      "upstream": "deepseek-v4.1-flash-1017",
+      "tokens": 172
+    },
+    {
+      "legacy": true,
+      "model": "goldencode-flash",
+      "api": "responses",
+      "stream": true,
+      "http": 200,
+      "id": "req-14e6a3e7-8b11-4db1-927e-1c189e9b325c",
+      "error": null,
+      "recorded": "medcode-flash",
+      "runtime": "tencent",
+      "upstream": "glm-5.3-flash",
+      "tokens": 138
+    },
+    {
+      "legacy": false,
+      "ids": [
+        "medcode",
+        "medcode-local",
+        "medcode-d",
+        "medcode-flash",
+        "medcode-m",
+        "medcode-x"
+      ],
+      "allowed": [
+        "medcode",
+        "medcode-d",
+        "medcode-flash",
+        "medcode-m",
+        "medcode-x",
+        "medcode-local"
+      ]
+    },
+    {
+      "legacy": false,
+      "model": "medcode",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-17337a4a-8711-4aa3-adfb-a300c18c427e",
+      "error": null,
+      "recorded": "medcode",
+      "runtime": "tiankuan",
+      "upstream": "official/glm-5.3",
+      "tokens": 137
+    },
+    {
+      "legacy": false,
+      "model": "medcode-local",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-7dbe9328-34b5-41b0-bef5-54f3a6692e09",
+      "error": null,
+      "recorded": "medcode-local",
+      "runtime": "local_openai",
+      "upstream": "qwen3.8-27b-fp8",
+      "tokens": 88
+    },
+    {
+      "legacy": false,
+      "model": "medcode-d",
+      "api": "responses",
+      "stream": true,
+      "http": 200,
+      "id": "req-74cae9d4-7aff-4af0-9c72-3b5db6c8d517",
+      "error": null,
+      "recorded": "medcode-d",
+      "runtime": "tiankuan",
+      "upstream": "deepseek-v4.1-flash-1017",
+      "tokens": 162
+    },
+    {
+      "legacy": false,
+      "model": "medcode-flash",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-deece61f-d901-4e7a-b617-bb0b3781c0f9",
+      "error": null,
+      "recorded": "medcode-flash",
+      "runtime": "tencent",
+      "upstream": "glm-5.3-flash",
+      "tokens": 138
+    },
+    {
+      "legacy": false,
+      "model": "medcode-m",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-706d3118-86f0-47fb-8aab-f3d87a3f0aca",
+      "error": null,
+      "recorded": "medcode-m",
+      "runtime": "tencent",
+      "upstream": "minimax-m4",
+      "tokens": 342
+    },
+    {
+      "legacy": false,
+      "model": "medcode-x",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-1f5ac902-8346-431a-8d7e-d343b6412d75",
+      "error": null,
+      "recorded": "medcode-x",
+      "runtime": "tencent",
+      "upstream": "deepseek/deepseek-flash",
+      "tokens": 175
+    },
+    {
+      "checks": 10,
+      "passed": true
+    },
+    {
+      "cleanup": true,
+      "active": 0,
+      "pending": 0,
+      "revokedHttp": 401
+    }
+  ]
+}

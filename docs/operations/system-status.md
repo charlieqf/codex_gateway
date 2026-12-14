@@ -1,5 +1,11 @@
 # System Status
 
+## MedCode model IDs and legacy Desktop compatibility (2026-12-15 Beijing)
+
+At 04:50 Beijing R760 deployed Gateway `c9150fd`. The four renamed IDs are `medcode`, `medcode-d`, `medcode-flash` and `medcode-local`. The corresponding `goldencode` IDs remain callable. Versioned Desktop clients receive legacy IDs until they send `X-MedCode-Model-Ids: medcode`. The API origin, provider routes, `medcode-m` and `medcode-x` are unchanged.
+
+All 440 active credential grants matched the backup after ID translation. All 433 Desktop and legacy code users retained all six models. Ten public requests succeeded and settled under canonical IDs. Schema 52 passed SQLite integrity and foreign-key checks. Public probes recovered 10.2 seconds after the first failure. [Production verification](../archive/operations/medcode-ids-release-2026-12-15.json) · [Client migration](../outbox/medcode-ids-client-handoff-2026-12-15.zh-CN.md)
+
 ## MedCode X on Tencent (2026-12-15 Beijing)
 
 At 04:09 R760 deployed Gateway `8015bdb`. All 433 distinct users with active Desktop or legacy code credentials had access to `medcode-x`. The existing models kept their routes. Tencent lists `deepseek/deepseek-flash` as DeepSeek V4.1 Flash 1214 at release time. This is a rolling alias.
