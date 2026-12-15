@@ -1,0 +1,152 @@
+{
+  "revision": "69d8921475ed1e7fb5dac5bd4919aa71450ab2d2",
+  "previous": "c9150fde3f0f05852099e1fc0c88a0d53b717635",
+  "image_id": "sha256:0b86781211af23c521c26b2a20eac183d69fab3f9732951cce56a714d5a8c951",
+  "started_at": "2026-12-15T00:36:43.633719556Z",
+  "verified_at": "2026-12-15T00:37:12.581023+00:00",
+  "backup": "20261215T003241Z",
+  "other_containers_unchanged": 3,
+  "gateway_restarts": 0,
+  "ports": {
+    "8787/tcp": [
+      {
+        "HostIp": "127.0.0.1",
+        "HostPort": "18787"
+      }
+    ]
+  },
+  "runtime_env_unchanged": true,
+  "schema": 53,
+  "device_rows": {
+    "device_installations": 0,
+    "device_grants": 0
+  },
+  "prior_state": {
+    "phone_auth_sessions": {
+      "old_rows": 3063,
+      "missing": 0,
+      "state_changes": 0
+    },
+    "phone_auth_refresh_tokens": {
+      "old_rows": 139667,
+      "missing": 0,
+      "state_changes": 8
+    },
+    "unified_client_keys": {
+      "old_rows": 677,
+      "missing": 0,
+      "state_changes": 0
+    },
+    "access_credentials": {
+      "old_rows": 1270,
+      "missing": 0,
+      "state_changes": 0
+    },
+    "entitlements": {
+      "old_rows": 1233,
+      "missing": 0,
+      "state_changes": 0
+    }
+  },
+  "health": {
+    "samples": 68,
+    "states": {
+      "502": 3,
+      "503": 6,
+      "ready": 59
+    },
+    "first_failed_sample_to_next_ready_s": 9.19
+  },
+  "smoke": [
+    {
+      "model": "goldencode-d",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-e72b1f57-83df-4f5d-9622-390462aa7bcc",
+      "runtime": "tencent",
+      "tokens": 526
+    },
+    {
+      "model": "goldencode-d",
+      "api": "responses",
+      "stream": true,
+      "http": 200,
+      "id": "req-729a52f5-4ae8-435f-81bd-d8a47fabc4b7",
+      "runtime": "tencent",
+      "tokens": 1373
+    },
+    {
+      "model": "goldencode",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-1c4d6077-59e4-40c4-a6c8-6952bdda89c1",
+      "runtime": "tencent",
+      "tokens": 861
+    },
+    {
+      "model": "medcode-d",
+      "api": "chat/completions",
+      "stream": true,
+      "http": 200,
+      "id": "req-ca5528bb-f62a-46e3-9251-393976c14377",
+      "runtime": "tencent",
+      "tokens": 422
+    },
+    {
+      "model": "medcode-d",
+      "api": "responses",
+      "stream": false,
+      "http": 200,
+      "id": "req-4e238993-3f61-4c08-895e-baf1ffd6d768",
+      "runtime": "tencent",
+      "tokens": 516
+    },
+    {
+      "model": "medcode-d",
+      "api": "chat/completions",
+      "stream": false,
+      "http": 200,
+      "id": "req-39b8e959-8899-406c-9781-bb3d8a64bfde",
+      "runtime": "tiankuan",
+      "tokens": 171
+    }
+  ],
+  "cleanup": {
+    "cleanup": true,
+    "active": 0,
+    "pending": 0,
+    "revokedHttp": 401
+  },
+  "log_warnings_and_errors": {
+    "40": 5
+  },
+  "sqlite": {
+    "quick_check": "ok",
+    "foreign_key_violations": 0
+  },
+  "migration_rehearsal": {
+    "source_schema": 52,
+    "candidate_schema": 53,
+    "unchanged_tables": [
+      "phone_auth_identities",
+      "phone_auth_sessions",
+      "phone_auth_refresh_tokens",
+      "unified_client_keys",
+      "access_credentials",
+      "entitlements"
+    ],
+    "isolated_registration_swap_replay": true
+  },
+  "preflight_checks_passed": 6,
+  "external_health_ready_samples": 2,
+  "refresh_review": "A follow-up comparison found nine active-to-rotated transitions since the backup, each with a successor. Three rotations occurred after startup.",
+  "log_review": "Five warnings for legacy reasoning effort normalization. The only request error at review was revoked_credential. The synthetic credential was explicitly checked for HTTP 401.",
+  "smoke_cleanup_counts": {
+    "subjects": 1,
+    "disabled": 1,
+    "entitlements_cancelled": 1,
+    "plans_deprecated": 1
+  }
+}

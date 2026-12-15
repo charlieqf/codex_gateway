@@ -1,5 +1,11 @@
 # System Status
 
+## Desktop device authorization storage G1 (2026-12-15 Beijing)
+
+At 08:36 R760 started Gateway `69d8921`. Schema 53 added two empty device tables. G1 leaves existing login and model traffic unchanged. No account is enrolled and device limits are off.
+
+The six public model checks passed. Public probes recovered 9.19 seconds after the first failure. SQLite quick and foreign-key checks passed. All three Research containers retained their IDs. [Release evidence](../archive/operations/desktop-device-g1-release-2026-12-15.json) · [G1 and G2 scope](../implementation/medevidence-desktop-device-limits-gateway-plan-2026-12-15.zh-CN.md)
+
 ## MedCode model IDs and legacy Desktop compatibility (2026-12-15 Beijing)
 
 At 04:50 Beijing R760 deployed Gateway `c9150fd`. The four renamed IDs are `medcode`, `medcode-d`, `medcode-flash` and `medcode-local`. The corresponding `goldencode` IDs remain callable. Versioned Desktop clients receive legacy IDs until they send `X-MedCode-Model-Ids: medcode`. The API origin, provider routes, `medcode-m` and `medcode-x` are unchanged.
