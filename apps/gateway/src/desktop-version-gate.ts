@@ -37,6 +37,8 @@ const phoneSessionRouteKeys = new Set([
   "POST /gateway/auth/v1/login/start",
   "POST /gateway/auth/v1/token/refresh",
   "POST /gateway/auth/v1/logout",
+  "POST /gateway/auth/v1/device/logout",
+  "GET /gateway/auth/v1/device/current",
   "POST /gateway/auth/v1/session/bootstrap",
   "GET /gateway/account/v1/current"
 ]);

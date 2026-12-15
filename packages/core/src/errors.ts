@@ -9,6 +9,7 @@ export const gatewayErrorCodes = [
   "expired_credential",
   "access_token_invalid",
   "access_token_expired",
+  "device_grant_invalid",
   "identity_link_required",
   "identity_conflict",
   "account_pending",

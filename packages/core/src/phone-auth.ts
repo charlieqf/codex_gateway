@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { SubjectState, UnifiedClientKeyRecord } from "./types.js";
+import type { DeviceUsage } from "./device-authorization.js";
 
 export type PhoneAuthMode = "disabled" | "transition";
 export type PhoneAuthIdentityState = "active" | "disabled";
@@ -84,6 +85,20 @@ export interface CreatePhoneAuthSessionInput {
   session: PhoneAuthSession;
   refreshToken: PhoneAuthRefreshTokenRecord;
   requestId: string;
+  observation?: {
+    intent: "login" | "resume";
+    operationId: string;
+    proofBinding: string;
+    // Only allowlisted subjects may create new grants. Receipt recovery never needs a TTL.
+    grantTtlMs?: number;
+    now: () => Date;
+  };
+}
+
+export interface PhoneDeviceStatus {
+  expiresAt: number;
+  usage: DeviceUsage;
+  tier: "paid" | "free" | "internal" | "unclassified";
 }
 
 export interface RotatePhoneAuthRefreshTokenInput {
@@ -109,7 +124,9 @@ export interface PhoneAuthStore {
   getPhoneAuthIdentityByPhoneHash(phoneHash: string): PhoneAuthIdentity | null;
   getPhoneAuthIdentityBySubjectId(subjectId: string): PhoneAuthIdentity | null;
   getPhoneAuthUnifiedKey(unifiedKeyId: string): UnifiedClientKeyRecord | null;
-  createPhoneAuthSession(input: CreatePhoneAuthSessionInput): PhoneAuthSession;
+  createPhoneAuthSession(input: CreatePhoneAuthSessionInput): PhoneAuthSession & { deviceObserved?: true };
+  getPhoneDeviceStatus(sessionId: string, now: Date): PhoneDeviceStatus | null;
+  logoutPhoneDevice(sessionId: string, proofBinding: string, requestId: string, clock: () => Date): boolean;
   getPhoneAuthSession(id: string): PhoneAuthSession | null;
   rotatePhoneAuthRefreshToken(
     input: RotatePhoneAuthRefreshTokenInput

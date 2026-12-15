@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-export { SqliteDeviceAuthorizations, type DeviceRegistration, type DeviceRegistrationResult } from "./device-authorization.js";
+export { SqliteDeviceAuthorizations, type DeviceBinding, type DeviceRegistration, type DeviceRegistrationResult } from "./device-authorization.js";
+export { deviceObservationReport } from "./device-observation.js";
 export { SqliteModelCalls, modelCallMaxResponseBytes, type ModelCallResponse } from "./model-calls.js";
 export { releaseExternalSubjectRegistration, type RegistrationReleaseInput } from "./registration-release.js";
 import * as accessCredentials from "./access-credentials.js";
@@ -248,8 +249,16 @@ export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditSto
     return phoneAuthStore.getUnifiedKey(this.db, unifiedKeyId);
   }
 
-  createPhoneAuthSession(input: CreatePhoneAuthSessionInput): PhoneAuthSession {
+  createPhoneAuthSession(input: CreatePhoneAuthSessionInput) {
     return phoneAuthStore.createSession(this.db, input);
+  }
+
+  getPhoneDeviceStatus(sessionId: string, now: Date) {
+    return phoneAuthStore.getDeviceStatus(this.db, sessionId, now);
+  }
+
+  logoutPhoneDevice(sessionId: string, proofBinding: string, requestId: string, clock: () => Date): boolean {
+    return phoneAuthStore.logoutDevice(this.db, sessionId, proofBinding, requestId, clock);
   }
 
   getPhoneAuthSession(id: string): PhoneAuthSession | null {

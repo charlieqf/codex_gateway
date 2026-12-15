@@ -1,4 +1,5 @@
 import {
+  createHash,
   createPrivateKey,
   createPublicKey,
   randomUUID,
@@ -51,6 +52,7 @@ export const phoneAuthGatewayOrigin =
   "https://goldencode.instmarket.com.au:1443";
 
 export interface PhoneAuthServiceOptions {
+  deviceObservation?: { subjects: ReadonlySet<string>; grantTtlMs: number };
   mode: PhoneAuthMode;
   store: PhoneAuthStore;
   credentialStore: CredentialAuthStore;
@@ -72,6 +74,7 @@ export interface PhoneAuthServiceOptions {
 }
 
 export interface PhoneAuthLoginInput {
+  observation?: { intent: "login" | "resume"; operationId: string; secret: string };
   phone: string;
   deviceId: string;
   requestId: string;
@@ -91,6 +94,7 @@ export interface PreparePhoneAuthInput {
 }
 
 export interface PhoneAuthTokenResponse {
+  device_observed?: true;
   status: "authenticated";
   auth_method: PhoneAuthMethod;
   token_type: "Bearer";
@@ -151,6 +155,18 @@ const defaultAccessTtlSeconds = 900;
 const defaultRefreshIdleDays = 30;
 const defaultSessionAbsoluteDays = 180;
 
+function observationOptions(env: NodeJS.ProcessEnv) {
+  const subjects = new Set(env.GATEWAY_DEVICE_OBSERVATION_SUBJECTS?.split(",").map(s => s.trim()).filter(Boolean));
+  if (!subjects.size) return undefined;
+  const seconds = positiveInteger(Number(env.GATEWAY_DEVICE_GRANT_TTL_SECONDS), "GATEWAY_DEVICE_GRANT_TTL_SECONDS");
+  if (!Number.isFinite(new Date(Date.now() + seconds * 1000).getTime())) throw new Error("Invalid grant TTL.");
+  return { subjects, grantTtlMs: seconds * 1000 };
+}
+
+function deviceProof(secret: string) {
+  return createHash("sha256").update(secret).digest("hex");
+}
+
 export function resolvePhoneAuthServiceOptions(
   env: NodeJS.ProcessEnv,
   dependencies: Pick<
@@ -162,6 +178,7 @@ export function resolvePhoneAuthServiceOptions(
   return {
     ...dependencies,
     mode,
+    deviceObservation: observationOptions(env),
     publicGatewayBaseUrl: phoneAuthGatewayOrigin,
     issuer:
       env.GATEWAY_PHONE_AUTH_ISSUER?.trim() ||
@@ -226,10 +243,12 @@ export class PhoneAuthService {
   private readonly unifiedKeyRecoverySecret: string | null;
   private readonly apiKeyEncryptionSecret: string | null;
   private readonly sessionAbsoluteSeconds: number;
+  private readonly observation: PhoneAuthServiceOptions["deviceObservation"];
   private readonly now: () => Date;
 
   constructor(options: PhoneAuthServiceOptions) {
     this.mode = options.mode;
+    this.observation = options.deviceObservation;
     this.store = options.store;
     this.credentialStore = options.credentialStore;
     this.unifiedKeyStore = options.unifiedKeyStore;
@@ -455,7 +474,15 @@ export class PhoneAuthService {
       addSeconds(now, this.refreshIdleSeconds),
       session.absoluteExpiresAt
     );
-    this.store.createPhoneAuthSession({
+    const observation = input.observation && {
+      intent: input.observation.intent,
+      operationId: input.observation.operationId,
+      proofBinding: deviceProof(input.observation.secret),
+      grantTtlMs: this.observation?.subjects.has(identity.subjectId) ? this.observation.grantTtlMs : undefined,
+      now: this.now
+    };
+    const created = this.store.createPhoneAuthSession({
+      observation,
       session,
       refreshToken: {
         id: `phrt_${randomUUID().replaceAll("-", "")}`,
@@ -470,7 +497,9 @@ export class PhoneAuthService {
       },
       requestId: input.requestId
     });
-    return phoneResult(this.tokenResponse(session, refresh.token, refreshExpiresAt, now), session, account.phone);
+    const response = this.tokenResponse(created, refresh.token, minDate(refreshExpiresAt, created.absoluteExpiresAt), now);
+    if (created.deviceObserved) response.device_observed = true;
+    return phoneResult(response, created, account.phone);
   }
 
   refresh(input: PhoneAuthRefreshInput): PhoneAuthResult<PhoneAuthTokenResponse> {
@@ -550,6 +579,24 @@ export class PhoneAuthService {
       now: this.now()
     });
     return { subjectId: context.subjectId, sessionId: context.session.id, stage: "response" };
+  }
+
+  deviceStatus(token: string) {
+    const { session } = this.authenticateAccessToken(token);
+    const status = this.store.getPhoneDeviceStatus(session.id, this.now());
+    if (!status) throw accessTokenInvalid();
+    const { active, rolling, limits } = status.usage;
+    return {
+      mode: "observe", expires_at: new Date(status.expiresAt).toISOString(), active, rolling,
+      simulation: limits && { max_active: limits.maxActive, max_rolling: limits.maxRolling,
+        over_active: active > limits.maxActive, over_rolling: rolling > limits.maxRolling }
+    };
+  }
+
+  logoutDevice(token: string, secret: string, requestId: string): IdentityAuditFacts {
+    const { session } = this.authenticateAccessToken(token);
+    if (!this.store.logoutPhoneDevice(session.id, deviceProof(secret), requestId, this.now)) throw accessTokenInvalid();
+    return { subjectId: session.subjectId, sessionId: session.id, stage: "response" };
   }
 
   bootstrap(token: string) {

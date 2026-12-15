@@ -17,6 +17,8 @@ import {
 import { unifiedClientKeyColumns } from "./columns.js";
 import { rowToUnifiedClientKey } from "./row-mappers.js";
 import { runInTransaction } from "./sql.js";
+import { logoutInTransaction, registrationResult, SqliteDeviceAuthorizations } from "./device-authorization.js";
+import { observedUsage } from "./device-observation.js";
 
 export function prepareIdentity(
   db: DatabaseSync,
@@ -286,10 +288,18 @@ export function getUnifiedKey(
 export function createSession(
   db: DatabaseSync,
   input: CreatePhoneAuthSessionInput
-): PhoneAuthSession {
+): PhoneAuthSession & { deviceObserved?: true } {
   return runInTransaction(db, "BEGIN IMMEDIATE", () => {
-    insertSession(db, input.session);
-    insertRefreshToken(db, input.refreshToken);
+    const grant = input.observation && observeLogin(db, input.session, input.observation);
+    const session = grant && grant.expiresAt < input.session.absoluteExpiresAt.getTime()
+      ? { ...input.session, absoluteExpiresAt: new Date(grant.expiresAt) } : input.session;
+    insertSession(db, session);
+    if (grant) {
+      db.prepare("INSERT INTO device_grant_sessions (session_id, grant_id) VALUES (?, ?)")
+        .run(session.id, grant.grantId);
+    }
+    insertRefreshToken(db, grant && input.refreshToken.expiresAt > session.absoluteExpiresAt
+      ? { ...input.refreshToken, expiresAt: session.absoluteExpiresAt } : input.refreshToken);
     insertAudit(db, {
       requestId: input.requestId,
       action: "login",
@@ -301,7 +311,57 @@ export function createSession(
       reasonCode: null,
       now: input.session.createdAt
     });
-    return input.session;
+    return grant ? { ...session, deviceObserved: true } : session;
+  });
+}
+
+function observeLogin(db: DatabaseSync, session: PhoneAuthSession,
+  input: NonNullable<CreatePhoneAuthSessionInput["observation"]>) {
+  const now = input.now();
+  const { subjectId, deviceId } = session;
+  const binding = { subjectId, deviceId, proofBinding: input.proofBinding, operationId: input.operationId };
+  // Removing a subject stops new enrollment, not recovery or logout of existing grants.
+  const { grantTtlMs } = input;
+  const result = input.intent === "login" && grantTtlMs !== undefined
+    ? new SqliteDeviceAuthorizations(db, () => ({ limits: null, grantTtlMs }), () => now.getTime())
+        .registerInTransaction(binding)
+    : registrationResult(db, binding, now.getTime());
+  if (!result && input.intent === "login") return;
+  if (result?.status !== "granted") {
+    throw new GatewayError({ code: "device_grant_invalid", httpStatus: 409, message: "Device grant unavailable." });
+  }
+  return result;
+}
+
+function linkedGrant(db: DatabaseSync, sessionId: string, now: Date) {
+  return db.prepare(`
+    SELECT g.id, g.subject_id, g.device_id, g.expires_at, s.phone_hash, s.auth_method
+    FROM device_grant_sessions b JOIN device_grants g ON g.id=b.grant_id
+    JOIN phone_auth_sessions s ON s.id=b.session_id AND s.subject_id=g.subject_id AND s.device_id=g.device_id
+    WHERE s.id=? AND s.state='active' AND s.absolute_expires_at>? AND g.revoked_at IS NULL AND g.expires_at>?
+  `).get(sessionId, now.toISOString(), now.getTime());
+}
+
+export function getDeviceStatus(db: DatabaseSync, sessionId: string, now: Date) {
+  return runInTransaction(db, "BEGIN", () => {
+    const grant = linkedGrant(db, sessionId, now);
+    return grant ? { expiresAt: Number(grant.expires_at), ...observedUsage(db, String(grant.subject_id), now) } : null;
+  });
+}
+
+export function logoutDevice(db: DatabaseSync, sessionId: string, proofBinding: string,
+  requestId: string, clock: () => Date): boolean {
+  return runInTransaction(db, "BEGIN IMMEDIATE", () => {
+    const now = clock();
+    const grant = linkedGrant(db, sessionId, now);
+    if (!grant) return false;
+    const subjectId = String(grant.subject_id);
+    if (!logoutInTransaction(db, { subjectId, deviceId: String(grant.device_id),
+      grantId: String(grant.id), proofBinding }, now.getTime())) return false;
+    // Migration 54 retires the linked sessions and refresh tokens on every grant revocation.
+    insertAudit(db, { requestId, action: "logout", phoneHash: String(grant.phone_hash), subjectId, sessionId,
+      authMethod: grant.auth_method as PhoneAuthSession["authMethod"], outcome: "ok", reasonCode: "device_logout", now });
+    return true;
   });
 }
 

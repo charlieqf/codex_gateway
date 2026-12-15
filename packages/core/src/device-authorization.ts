@@ -11,8 +11,6 @@ export interface DevicePolicy {
 // One row per installation of a single subject. Revoked grants leave activity behind.
 export interface DeviceInstallation {
   deviceId: string;
-  name: string | null;
-  platform: string | null;
   lastActivityAt: number;
   grant: { id: string; expiresAt: number; retained: boolean } | null;
 }
@@ -26,27 +24,23 @@ export interface DeviceUsage {
   active: number;
   rolling: number;
   limits: DeviceLimits;
-  requiresSelection: boolean;
 }
 
 export type DeviceAdmission =
   | { status: "direct" }
-  | { status: "replace"; grantIds: string[] }
-  | { status: "retain_required" }
-  | { status: "rolling_limit"; availableAt: number; requiresReplacement: boolean };
+  | { status: "active_limit" | "rolling_limit"; availableAt: number };
 
 function inventory(devices: readonly DeviceInstallation[], limits: DeviceLimits, now: number) {
-  const active = new Map<string, string>();
+  const active = new Set<string>();
   const recent = new Set<string>();
   for (const device of devices) {
-    if (hasActiveDeviceGrant(device, now)) active.set(device.deviceId, device.grant.id);
+    if (hasActiveDeviceGrant(device, now)) active.add(device.deviceId);
     if (device.lastActivityAt > now - deviceWindowMs) recent.add(device.deviceId);
   }
   const usage: DeviceUsage = {
     active: active.size,
-    rolling: new Set([...active.keys(), ...recent]).size,
-    limits,
-    requiresSelection: limits !== null && active.size > limits.maxActive
+    rolling: new Set([...active, ...recent]).size,
+    limits
   };
   return { usage, active, recent };
 }
@@ -57,25 +51,17 @@ export function deviceUsage(devices: readonly DeviceInstallation[], limits: Devi
 
 function admissionAt(
   devices: readonly DeviceInstallation[], limits: NonNullable<DeviceLimits>, target: string, now: number
-): Exclude<DeviceAdmission, { status: "rolling_limit" }> | null {
+): DeviceAdmission["status"] {
   const { usage, active, recent } = inventory(devices, limits, now);
-  if (usage.requiresSelection) return { status: "retain_required" };
-  if (active.has(target)) return { status: "direct" };
+  const alreadyActive = active.has(target);
+  if (usage.active + (alreadyActive ? 0 : 1) > limits.maxActive) return "active_limit";
+  if (alreadyActive) return "direct";
 
   const rolling = usage.rolling + (recent.has(target) ? 0 : 1);
-  if (usage.rolling > limits.maxRolling) {
-    // A downgrade preserves only the selected installations, never every recent device.
-    const retained = devices.find(device => device.deviceId === target)?.grant?.retained;
-    return retained && recent.has(target) && usage.active < limits.maxActive ? { status: "direct" } : null;
-  }
-  if (usage.active < limits.maxActive && rolling <= limits.maxRolling) return { status: "direct" };
-
-  const grantIds: string[] = [];
-  for (const [deviceId, grantId] of active) {
-    // Replacing an idle device can free a rolling slot even with spare active capacity.
-    if (rolling - (recent.has(deviceId) ? 0 : 1) <= limits.maxRolling) grantIds.push(grantId);
-  }
-  return grantIds.length ? { status: "replace", grantIds } : null;
+  if (rolling <= limits.maxRolling) return "direct";
+  // A rolling-only downgrade can preserve the same installation's right to reauthenticate.
+  const retained = devices.find(device => device.deviceId === target)?.grant?.retained;
+  return retained && recent.has(target) ? "direct" : "rolling_limit";
 }
 
 export function previewDeviceAdmission(
@@ -83,7 +69,7 @@ export function previewDeviceAdmission(
 ): DeviceAdmission {
   if (limits === null) return { status: "direct" };
   const current = admissionAt(devices, limits, target, now);
-  if (current) return current;
+  if (current === "direct") return { status: "direct" };
 
   // Without new activity the two sets change only at these boundaries.
   const times = new Set<number>();
@@ -93,8 +79,7 @@ export function previewDeviceAdmission(
     if (endsAt > now) times.add(endsAt);
   }
   for (const availableAt of [...times].sort((a, b) => a - b)) {
-    const next = admissionAt(devices, limits, target, availableAt);
-    if (next) return { status: "rolling_limit", availableAt, requiresReplacement: next.status === "replace" };
+    if (admissionAt(devices, limits, target, availableAt) === "direct") return { status: current, availableAt };
   }
   throw new Error("Device limits must admit at least one device.");
 }

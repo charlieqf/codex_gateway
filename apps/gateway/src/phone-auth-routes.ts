@@ -15,7 +15,7 @@ import {
 import { markGatewayError, markRateLimitRejection } from "./http/observation.js";
 import { captureIdentityInput, markIdentityFacts } from "./http/identity-request-audit.js";
 import type { RequestRateLimiter } from "./services/rate-limiter.js";
-import type { PhoneAuthService } from "./services/phone-auth-service.js";
+import type { PhoneAuthLoginInput, PhoneAuthService } from "./services/phone-auth-service.js";
 
 export interface PhoneAuthRouteOptions {
   service: PhoneAuthService | null;
@@ -27,6 +27,7 @@ export interface PhoneAuthRouteOptions {
 }
 
 interface LoginBody {
+  observation?: PhoneAuthLoginInput["observation"];
   phone: string;
   deviceId: string;
 }
@@ -83,8 +84,7 @@ export function registerPhoneAuthRoutes(
       }
       try {
         const result = service.login({
-          phone: body.phone,
-          deviceId: body.deviceId,
+          ...body,
           requestId: request.id
         });
         markIdentityFacts(request, result.identity);
@@ -198,6 +198,41 @@ export function registerPhoneAuthRoutes(
     }
   );
 
+  app.get("/gateway/auth/v1/device/current",
+    { config: routeConfig, errorHandler: phoneAuthContractErrorHandler },
+    async (request, reply) => {
+      const preflight = phoneAuthPreflight(request, reply, options);
+      if (preflight) return preflight;
+      if (!hasExactKeys(request.query, [])) return sendPhoneAuthError(request, reply, invalidRequest());
+      const token = accessBearer(request);
+      if (token instanceof GatewayError) return sendPhoneAuthError(request, reply, token);
+      if (!options.service) return sendPhoneAuthError(request, reply, phoneAuthUnavailable());
+      try {
+        return options.service.deviceStatus(token);
+      } catch (error) {
+        return sendPhoneAuthFailure(request, reply, error);
+      }
+    });
+
+  app.post("/gateway/auth/v1/device/logout",
+    { config: { ...routeConfig, identityAuditOperation: "phone_logout" }, bodyLimit: 256,
+      errorHandler: phoneAuthContractErrorHandler },
+    async (request, reply) => {
+      const preflight = phoneAuthPreflight(request, reply, options);
+      if (preflight) return preflight;
+      if (!hasExactKeys(request.query, []) || !hasExactKeys(request.body, ["secret"]) ||
+          !validSecret(request.body.secret)) return sendPhoneAuthError(request, reply, invalidRequest());
+      const token = accessBearer(request);
+      if (token instanceof GatewayError) return sendPhoneAuthError(request, reply, token);
+      if (!options.service) return sendPhoneAuthError(request, reply, phoneAuthUnavailable());
+      try {
+        markIdentityFacts(request, options.service.logoutDevice(token, request.body.secret, request.id));
+        return reply.code(204).send();
+      } catch (error) {
+        return sendPhoneAuthFailure(request, reply, error);
+      }
+    });
+
   app.get(
     "/gateway/account/v1/current",
     { config: { ...routeConfig, identityAuditOperation: "phone_account" }, errorHandler: phoneAuthContractErrorHandler },
@@ -275,8 +310,13 @@ function phoneAuthPreflight(
   return null;
 }
 
+function validSecret(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+}
+
 function parseLoginBody(value: unknown): LoginBody | GatewayError {
-  if (!hasExactKeys(value, ["phone", "client", "device_id", "contract_version"])) {
+  const keys = ["phone", "client", "device_id", "contract_version"];
+  if (!hasExactKeys(value, keys) && !hasExactKeys(value, [...keys, "device_observation"])) {
     return invalidRequest();
   }
   if (
@@ -288,7 +328,17 @@ function parseLoginBody(value: unknown): LoginBody | GatewayError {
   ) {
     return invalidRequest();
   }
-  return { phone: value.phone, deviceId: value.device_id };
+  const body: LoginBody = { phone: value.phone, deviceId: value.device_id };
+  if ("device_observation" in value) {
+    const device = value.device_observation;
+    if (!hasExactKeys(device, ["intent", "operation_id", "secret"]) ||
+        (device.intent !== "login" && device.intent !== "resume") || !validSecret(device.secret) ||
+        typeof device.operation_id !== "string" || !/^[a-zA-Z0-9_-]{16,128}$/u.test(device.operation_id)) {
+      return invalidRequest();
+    }
+    body.observation = { intent: device.intent, operationId: device.operation_id, secret: device.secret };
+  }
+  return body;
 }
 
 function parseRefreshBody(value: unknown): RefreshBody | GatewayError {

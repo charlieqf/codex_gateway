@@ -269,6 +269,8 @@ export function isPhoneAuthStore(
     typeof candidate.getPhoneAuthIdentityBySubjectId === "function" &&
     typeof candidate.getPhoneAuthUnifiedKey === "function" &&
     typeof candidate.createPhoneAuthSession === "function" &&
+    typeof candidate.getPhoneDeviceStatus === "function" &&
+    typeof candidate.logoutPhoneDevice === "function" &&
     typeof candidate.getPhoneAuthSession === "function" &&
     typeof candidate.rotatePhoneAuthRefreshToken === "function" &&
     typeof candidate.revokePhoneAuthSession === "function"

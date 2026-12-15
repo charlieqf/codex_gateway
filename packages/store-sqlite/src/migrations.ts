@@ -1321,6 +1321,25 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
     `, logger);
   }
   if (!eventOnlySchema) applyMigration(db, 53, deviceAuthorizationSchema, logger);
+  if (!eventOnlySchema) applyMigration(db, 54, `
+    CREATE TABLE device_grant_sessions (
+      session_id TEXT PRIMARY KEY NOT NULL REFERENCES phone_auth_sessions(id) ON DELETE CASCADE,
+      grant_id TEXT NOT NULL REFERENCES device_grants(id)
+    );
+    CREATE INDEX idx_device_grant_sessions_grant ON device_grant_sessions(grant_id);
+    CREATE TRIGGER revoke_device_grant_sessions AFTER UPDATE OF revoked_at ON device_grants
+    WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+    BEGIN
+      UPDATE phone_auth_refresh_tokens SET state='revoked'
+        WHERE state='active' AND session_id IN
+          (SELECT session_id FROM device_grant_sessions WHERE grant_id=NEW.id);
+      UPDATE phone_auth_sessions SET state='revoked',
+        revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ', NEW.revoked_at / 1000.0, 'unixepoch'),
+        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', NEW.revoked_at / 1000.0, 'unixepoch')
+        WHERE state='active' AND id IN
+          (SELECT session_id FROM device_grant_sessions WHERE grant_id=NEW.id);
+    END;
+  `, logger);
 }
 
 export function migrateClientEventsSchema(db: DatabaseSync): void {

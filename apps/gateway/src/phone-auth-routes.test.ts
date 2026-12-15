@@ -16,6 +16,7 @@ import {
 } from "@codex-gateway/core";
 import {
   createResearchSqliteStore,
+  deviceObservationReport,
   createSqliteClientEventsStore,
   createSqliteStore
 } from "@codex-gateway/store-sqlite";
@@ -73,6 +74,118 @@ afterEach(() => {
 });
 
 describe("internal phone auth v1 routes", () => {
+  it("observes over-limit installations and only releases the proven local grant", async () => {
+    let now = start;
+    const { app, service, store, subjectId, unified } = createFixture({
+      observe: true, now: () => now, planId: "plan_paid_monthly_v1",
+      phoneRequestsPerMinute: 100, deviceRequestsPerMinute: 100, ipRequestsPerMinute: 100
+    });
+    try {
+      const phone = "13800138000";
+      service.prepareIdentity({ phone, subjectId, unifiedKey: unified.token, requestId: "prepare" });
+      const post = (path: string, payload: object, token?: string) => app.inject({
+        method: "POST", url: "/gateway/auth/v1/" + path, payload,
+        headers: { ...versionHeader, ...(token && { authorization: "Bearer " + token }) }
+      });
+      const current = (token: string) => app.inject({ url: "/gateway/auth/v1/device/current",
+        headers: { ...versionHeader, authorization: "Bearer " + token } });
+      const client = (name: string) => ({ client: "medevidence-desktop", contract_version: 1, device_id: "desktop-test-device-" + name });
+      const login = (name: string, intent = "login", op = name, secret = name.repeat(64)) =>
+        post("login/start", { ...client(name), phone, device_observation: { intent, secret, operation_id: "test-operation-id-" + op } });
+      const report = () => deviceObservationReport(store.database, now, subjectId).account;
+      const legacy = (await post("login/start", { ...client("b"), phone })).json();
+      expect(report()?.registration).toBeNull();
+      expect((await post("device/logout", { secret: "b".repeat(64) }, legacy.access_token)).statusCode).toBe(401);
+      const a = (await login("a")).json();
+      const b = (await login("b")).json();
+      const c = (await login("c")).json();
+      expect(c.device_observed).toBe(true);
+      expect((await app.inject({ url: "/gateway/auth/v1/device/current",
+        headers: { authorization: "Bearer " + c.access_token } })).statusCode).toBe(426);
+      const snapshot = (await current(c.access_token)).json();
+      expect(snapshot).toEqual({ mode: "observe", active: 3, rolling: 3,
+        expires_at: new Date(start.getTime() + 3600000).toISOString(),
+        simulation: { max_active: 2, max_rolling: 3, over_active: true, over_rolling: false } });
+      expect(report()?.sessionEstimate?.active).toBe(1);
+      expect(report()?.registration).toMatchObject({ active: 3, recent: 3, overActive: true });
+      expect((await login("b", "login", "fake", "a".repeat(64))).statusCode).toBe(409);
+      expect((await login("b", "resume", "a")).statusCode).toBe(409);
+      expect((await post("device/logout", { secret: "a".repeat(64), device_id: client("b").device_id }, a.access_token)).statusCode).toBe(400);
+      expect((await post("device/logout", { secret: "a".repeat(64) }, b.access_token)).statusCode).toBe(401);
+      now = new Date(start.getTime() + 60000);
+      const retry = (await login("b")).json();
+      expect(retry.session_absolute_expires_at).toBe(snapshot.expires_at);
+      expect((await post("logout", {}, retry.access_token)).statusCode).toBe(204);
+      const resumed = (await login("b", "resume")).json();
+      const rotated = (await post("token/refresh", { ...client("b"), refresh_token: resumed.refresh_token })).json();
+      expect(rotated.refresh_idle_expires_in_seconds).toBe(3540);
+      expect((await current(rotated.access_token)).json()).toEqual(snapshot);
+      expect(store.database.prepare("SELECT MAX(last_activity_at) AS t FROM device_installations").get()?.t).toBe(start.getTime());
+      const release = () => post("device/logout", { secret: "b".repeat(64) }, rotated.access_token);
+      expect((await release()).statusCode).toBe(204);
+      expect((await release()).statusCode).toBe(401);
+      expect((await login("b")).statusCode).toBe(409);
+      expect((await login("b", "resume")).statusCode).toBe(409);
+      expect((await post("token/refresh", { ...client("b"), refresh_token: b.refresh_token })).statusCode).toBe(401);
+      expect((await post("session/bootstrap", {}, b.access_token)).statusCode).toBe(401);
+      expect((await post("session/bootstrap", {}, legacy.access_token)).statusCode).toBe(200);
+      expect((await current(a.access_token)).json()).toMatchObject({ active: 2, rolling: 3 });
+      expect((await login("b", "login", "new")).statusCode).toBe(200);
+      expect((await release()).statusCode).toBe(401);
+      expect((await login("d")).statusCode).toBe(200);
+      expect(report()?.registration).toMatchObject({ active: 4, rolling: 4, overRolling: true });
+      now = new Date(snapshot.expires_at);
+      expect((await login("a", "resume")).statusCode).toBe(409);
+      expect(report()?.registration).toMatchObject({ active: 2, rolling: 4 });
+    } finally { await app.close(); }
+  });
+
+  it("keeps recovery bound to its original grant after removing the account from observation", async () => {
+    const subjects = new Set(["subj_internal"]);
+    const { app, service, subjectId, unified, store } = createFixture({ subjects });
+    try {
+      const phone = "13800138000";
+      service.prepareIdentity({ phone, subjectId, unifiedKey: unified.token, requestId: "prepare" });
+      const secret = "b".repeat(64);
+      const operationId = randomUUID();
+      const login = (intent: "login" | "resume", op = operationId) =>
+        service.login({ phone, deviceId: "desktop-device-test", requestId: randomUUID(),
+          observation: { intent, operationId: op, secret } }).response;
+      const first = login("login");
+      subjects.clear();
+      expect(login("login", randomUUID()).device_observed).toBeUndefined();
+      expect(login("login").device_observed).toBe(true);
+      expect(() => login("resume", randomUUID())).toThrow(/grant/);
+      const recovery = login("resume");
+      expect(recovery.device_observed).toBe(true);
+      expect(recovery.session_absolute_expires_at).toBe(first.session_absolute_expires_at);
+      service.logoutDevice(recovery.access_token, secret, randomUUID());
+      expect(() => login("resume")).toThrow(/grant/);
+      expect(() => login("login")).toThrow(/grant/);
+      expect(deviceObservationReport(store.database, start, subjectId).account?.registration)
+        .toMatchObject({ active: 0, rolling: 1 });
+    } finally { await app.close(); }
+  });
+
+  it("leaves observation disabled by default and rolls back failed session binding", async () => {
+    for (const observe of [false, "other", true] as const) {
+      const { app, service, subjectId, unified, store } = createFixture({ observe });
+      try {
+        const phone = "13800138000";
+        service.prepareIdentity({ phone, subjectId, unifiedKey: unified.token, requestId: "prepare" });
+        store.database.exec(`CREATE TEMP TRIGGER fail_bind BEFORE INSERT ON device_grant_sessions
+          BEGIN SELECT RAISE(ABORT,'simulated binding failure'); END;`);
+        const login = () => service.login({ phone, deviceId: "desktop-test-device", requestId: "login",
+          observation: { intent: "login", operationId: randomUUID(), secret: "a".repeat(64) } });
+        if (observe === true) expect(login).toThrow("simulated binding failure");
+        else expect(login().response.device_observed).toBeUndefined();
+        for (const table of ["device_grants", "device_installations", "device_grant_sessions"])
+          expect(store.database.prepare("SELECT * FROM " + table).all()).toHaveLength(0);
+        for (const table of ["phone_auth_sessions", "phone_auth_refresh_tokens"])
+          expect(store.database.prepare("SELECT * FROM " + table).all()).toHaveLength(observe === true ? 0 : 1);
+      } finally { await app.close(); }
+    }
+  });
   it("accepts support using phone access before bootstrap and rejects revoked sessions without consuming model quota", async () => {
     const directory = mkdtempSync(join(tmpdir(), "gateway-support-auth-"));
     const fixture = createFixture({ clientEventsPath: join(directory, "client-events.db") });
@@ -1337,6 +1450,10 @@ class FakeProvider implements ProviderAdapter {
 
 function createFixture(
   options: {
+    observe?: boolean | "other";
+    subjects?: Set<string>;
+    planId?: string;
+    now?: () => Date;
     phoneRequestsPerMinute?: number;
     ipRequestsPerMinute?: number;
     deviceRequestsPerMinute?: number;
@@ -1363,7 +1480,7 @@ function createFixture(
     createdAt: start
   });
   store.createPlan({
-    id: "plan_internal",
+    id: options.planId ?? "plan_internal",
     displayName: "Internal",
     policy: {
       tokensPerMinute: null,
@@ -1390,7 +1507,7 @@ function createFixture(
   });
   store.grantEntitlement({
     subjectId,
-    planId: "plan_internal",
+    planId: options.planId ?? "plan_internal",
     periodKind: "unlimited",
     now: start
   });
@@ -1422,6 +1539,8 @@ function createFixture(
   store.insertUnifiedClientKey(unified.record);
   const { privateKey } = generateKeyPairSync("ed25519");
   const service = new PhoneAuthService({
+    deviceObservation: options.observe || options.subjects
+      ? { subjects: options.subjects ?? new Set([options.observe === true ? subjectId : "other"]), grantTtlMs: 3600000 } : undefined,
     mode: "transition",
     store,
     credentialStore: store,
@@ -1436,7 +1555,7 @@ function createFixture(
     phoneEncryptionSecret: "phone-encryption-secret-32-characters-min",
     unifiedKeyRecoverySecret: recoverySecret,
     apiKeyEncryptionSecret: encryptionSecret,
-    now: () => start
+    now: options.now ?? (() => start)
   });
   const loginRateLimiter = new InMemoryRequestRateLimiter({ now: () => start });
   const researchStore = createResearchSqliteStore({

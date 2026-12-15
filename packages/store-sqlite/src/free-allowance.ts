@@ -13,7 +13,7 @@ const freePlanIds = ["plan_free_once_1m_v1", "plan_free_once_fixture_v1", "plan_
 // Operator gift templates (e.g. plan_gift_once_10m_v1) are one-off allowances:
 // they coexist with a paid purchase and are spent first, exactly like the signup
 // Free, instead of blocking the purchase as a conflicting entitlement.
-const giftPlanPrefix = "plan_gift_once_";
+export const giftPlanPrefix = "plan_gift_once_";
 export const trialPlanId = "plan_shop_trial_daily_v1";
 export const paidMembershipPlanIds: readonly string[] = ["plan_paid_monthly_v1", "plan_paid_yearly_v1"];
 const paidPlanIds = [...paidMembershipPlanIds, trialPlanId];
