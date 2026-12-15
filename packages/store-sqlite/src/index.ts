@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+export { SqliteDeviceAuthorizations, type DeviceRegistration, type DeviceRegistrationResult } from "./device-authorization.js";
 export { SqliteModelCalls, modelCallMaxResponseBytes, type ModelCallResponse } from "./model-calls.js";
 export { releaseExternalSubjectRegistration, type RegistrationReleaseInput } from "./registration-release.js";
 import * as accessCredentials from "./access-credentials.js";

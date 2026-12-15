@@ -319,6 +319,8 @@ describe("SqliteGatewayStore", () => {
       ).toBeTruthy();
       expect(columnNames(db, "request_events")).toContain("upstream_failure_kind");
 
+      expect(tableExists(db, "device_installations")).toBe(false);
+      expect(tableExists(db, "device_grants")).toBe(false);
       db.exec("CREATE TABLE access_credentials (id TEXT PRIMARY KEY)");
       expect(() => migrateGatewaySchema(db)).toThrow(
         "Migration 25 requires sessions, access_credentials and unified_client_keys."

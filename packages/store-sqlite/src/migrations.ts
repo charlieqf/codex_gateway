@@ -10,6 +10,7 @@ import { identityRequestAuditSchema } from "./identity-request-audit.js";
 import { modelCallSchema, modelCallCapacitySchema } from "./model-calls.js";
 import { tokenSettlementSchema } from "./token-settlements.js";
 import { tokenCreditSchema } from "./token-credits.js";
+import { deviceAuthorizationSchema } from "./device-authorization.js";
 
 export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogger): void {
   db.exec(`
@@ -1319,6 +1320,7 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
                       WHERE value IN ('goldencode','goldencode-d','goldencode-flash','goldencode-local'));
     `, logger);
   }
+  if (!eventOnlySchema) applyMigration(db, 53, deviceAuthorizationSchema, logger);
 }
 
 export function migrateClientEventsSchema(db: DatabaseSync): void {

@@ -5,6 +5,7 @@ import {
   type PhoneAuthSession
 } from "@codex-gateway/core";
 import { createSqliteStore } from "./index.js";
+import { migrateGatewaySchema } from "./migrations.js";
 
 const now = new Date("2026-08-20T00:00:00.000Z");
 
@@ -53,7 +54,27 @@ describe("SQLite phone auth store", () => {
     store.close();
   });
 
-  it("rotates refresh tokens atomically and revokes the family on replay", () => {
+  it("preserves existing login and keys through device migration without enrolling old sessions", () => {
+    const { store, session } = signedInStore();
+    const db = store.database;
+    try {
+      db.exec("DROP TABLE device_grants; DROP TABLE device_installations; DELETE FROM schema_migrations WHERE version=53;");
+      const previous = () => ["phone_auth_sessions", "phone_auth_refresh_tokens", "phone_auth_identities",
+        "unified_client_keys", "access_credentials"].map(table => db.prepare("SELECT * FROM " + table).all());
+      const before = previous();
+      migrateGatewaySchema(db);
+      migrateGatewaySchema(db);
+      expect(previous()).toEqual(before);
+      expect(store.getPhoneAuthSession(session.id)).toEqual(session);
+      expect(db.prepare("SELECT * FROM device_installations").all()).toEqual([]);
+      expect(db.prepare("SELECT * FROM device_grants").all()).toEqual([]);
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  function signedInStore() {
     const { store, unified } = seededStore();
     store.preparePhoneAuthIdentity({
       phoneHash: "hmac-sha256:phone-one",
@@ -82,7 +103,11 @@ describe("SQLite phone auth store", () => {
       },
       requestId: "req_login"
     });
+    return { store, session };
+  }
 
+  it("rotates refresh tokens atomically and revokes the family on replay", () => {
+    const { store, session } = signedInStore();
     expect(
       store.rotatePhoneAuthRefreshToken({
         refreshTokenHash: "sha256:first",
@@ -139,34 +164,7 @@ describe("SQLite phone auth store", () => {
   });
 
   it("revokes active sessions when an identity is disabled", () => {
-    const { store, unified } = seededStore();
-    store.preparePhoneAuthIdentity({
-      phoneHash: "hmac-sha256:phone-one",
-      phoneCiphertext: "v1.phone",
-      subjectId: "subj_internal",
-      unifiedKeyId: unified.record.id,
-      unifiedKeyTokenCiphertext: "v1.unified",
-      unifiedKeyMetadata: { medevidence_base_url: "https://medevidence.test" },
-      backingAllowedPublicModels: ["goldencode"],
-      requestId: "req_prepare",
-      now
-    });
-    const session = phoneSession();
-    store.createPhoneAuthSession({
-      session,
-      refreshToken: {
-        id: "phrt_first",
-        sessionId: session.id,
-        prefix: "first",
-        hash: "sha256:first",
-        generation: 0,
-        state: "active",
-        expiresAt: new Date("2026-09-19T00:00:00.000Z"),
-        rotatedAt: null,
-        createdAt: now
-      },
-      requestId: "req_login"
-    });
+    const { store, session } = signedInStore();
 
     store.setPhoneAuthIdentityState("hmac-sha256:phone-one", "disabled", {
       requestId: "req_disable",
