@@ -50,7 +50,7 @@ function trialOrderKey(orderId: string): string {
 
 /** The verified identity link or new subject and its trial grants commit in the same transaction. */
 export function activatePendingTrials(db: DatabaseSync, phoneHash: string, subjectId: string, context: "signup" | "existing", now: Date): number {
-  const orders = db.prepare(`SELECT order_id AS orderId, payload_hash AS payloadHash, duration, daily_tokens AS dailyTokens
+  const orders = db.prepare(`SELECT order_id AS orderId, payload_hash AS payloadHash, duration, daily_tokens AS dailyTokens, total_tokens AS totalTokens
     FROM billing_trial_orders WHERE phone_hash=? AND status='pending' ORDER BY rowid`).all(phoneHash) as unknown as BillingTrialOrder[];
   if (!orders.length) return 0;
   activeForSubjectInTransaction(db, subjectId, now);
@@ -61,7 +61,7 @@ export function activatePendingTrials(db: DatabaseSync, phoneHash: string, subje
       idempotencyKey: trialOrderKey(order.orderId), payloadHash: order.payloadHash,
       provider: billingTrialProvider, externalOrderId: order.orderId, subjectId, now,
       eventType: "purchase", applyMode: "apply", periodKind: "one_off",
-      metadata: {duration: order.duration, daily_tokens: order.dailyTokens}
+      metadata: {duration: order.duration, daily_tokens: order.dailyTokens, total_tokens: order.totalTokens}
     };
     try {
       prepareTrialPeriod(db, input, order, now);
@@ -74,7 +74,7 @@ export function activatePendingTrials(db: DatabaseSync, phoneHash: string, subje
     const existing = getByIdempotencyKey(db, input.idempotencyKey);
     if (existing) assertPayloadMatches(existing, order.payloadHash);
     const event = existing ?? insertInitialEvent(db, input, now);
-    const grant = applyEntitlementChange(db, input, event.id, now, order.dailyTokens);
+    const grant = applyEntitlementChange(db, input, event.id, now, order);
     updateEventApplied(db, event.id, grant.entitlement, grant.plan, input.eventType, now);
     setStatus.run("applied", subjectId, context, now.toISOString(), order.orderId);
     applied++;
@@ -98,7 +98,8 @@ function prepareTrialPeriod(db: DatabaseSync, input: ApplyBillingEntitlementEven
   const scheduled = scheduledEntitlements(db, input.subjectId);
   const queue = [...current, ...scheduled];
   if (queue.some(entitlement => entitlement.planId !== trialPlanId || entitlement.state === "paused" ||
-      !entitlement.periodEnd || entitlement.policySnapshot.tokensPerDay !== order.dailyTokens)) {
+      !entitlement.periodEnd || entitlement.policySnapshot.tokensPerDay !== order.dailyTokens ||
+      entitlement.policySnapshot.tokensTotal !== order.totalTokens)) {
     throw new GatewayError({code: "entitlement_already_active", httpStatus: 409,
       message: "An existing entitlement conflicts with this trial order."});
   }
@@ -410,7 +411,7 @@ function applyEntitlementChange(
   input: ApplyBillingEntitlementEventInput,
   billingEventId: string,
   now: Date,
-  trialDailyTokens?: number
+  trial?: BillingTrialOrder
 ): { entitlement: Entitlement; plan: Plan | null; cancelledEntitlementIds: string[] } {
   if (input.eventType === "purchase" || input.eventType === "renew") {
     const plan = assertPlanActive(db, required(input.planId, "plan_id"));
@@ -443,7 +444,7 @@ function applyEntitlementChange(
       );
     }
 
-    const entitlement = insertEntitlementFromPlan(db, plan, input, period, now, trialDailyTokens);
+    const entitlement = insertEntitlementFromPlan(db, plan, input, period, now, trial);
     if (isRetailPaidPlan(plan.id) && plan.id !== trialPlanId) recoverReplacedFreeAllowance(db, input.subjectId, now);
     const credentialExtensions = isRetailPaidPlan(plan.id) && period.end
       ? extendCurrentDesktopCredentialCoverage(db, input.subjectId, period.end, now)
@@ -597,13 +598,13 @@ function insertEntitlementFromPlan(
   input: ApplyBillingEntitlementEventInput,
   period: { kind: PeriodKind; start: Date; end: Date | null },
   now: Date,
-  trialDailyTokens?: number
+  trial?: BillingTrialOrder
 ): Entitlement {
   const entitlement: Entitlement = {
     id: `ent_${randomUUID().replaceAll("-", "")}`,
     subjectId: input.subjectId,
     planId: plan.id,
-    policySnapshot: trialDailyTokens === undefined ? plan.policy : { ...plan.policy, tokensPerDay: trialDailyTokens },
+    policySnapshot: trial ? { ...plan.policy, tokensPerDay: trial.dailyTokens, tokensTotal: trial.totalTokens } : plan.policy,
     featurePolicySnapshot: plan.featurePolicy,
     scopeAllowlist: plan.scopeAllowlist,
     periodKind: period.kind,

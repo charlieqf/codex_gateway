@@ -1340,6 +1340,10 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
           (SELECT session_id FROM device_grant_sessions WHERE grant_id=NEW.id);
     END;
   `, logger);
+  if (tableExists(db, "billing_trial_orders")) applyMigration(db, 55, `
+    ALTER TABLE billing_trial_orders ADD COLUMN total_tokens INTEGER
+      CHECK(total_tokens IS NULL OR (duration IS '1w' AND daily_tokens IS NULL AND total_tokens = 30000000));
+  `, logger);
 }
 
 export function migrateClientEventsSchema(db: DatabaseSync): void {

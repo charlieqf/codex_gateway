@@ -1499,6 +1499,7 @@ describe("SqliteGatewayStore", () => {
       firstByteMs: 20,
       status: "error",
       errorCode: "rate_limited",
+      limitKind: "token_total",
       rateLimited: true
     });
     store.insertRequestEvent({
@@ -1563,6 +1564,7 @@ describe("SqliteGatewayStore", () => {
           token_minute: 0,
           token_day: 0,
           token_month: 0,
+          token_total: 1,
           token_request_prompt: 0,
           token_request_total: 0
         },

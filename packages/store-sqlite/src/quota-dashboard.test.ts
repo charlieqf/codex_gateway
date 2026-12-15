@@ -19,6 +19,10 @@ describe("quota dashboard browser rendering", () => {
     expect(rendered).toContain("付费周期");
     expect(rendered).toContain("25,000");
     if (nullable) expect(rendered).toContain("不限；已用");
+    const trial = { ...user, token_usage: { ...user.token_usage, total: { ...window, limit: 30_000_000, remaining: 29_999_000 } } };
+    const total = runInNewContext(`${renderers}\n${formatter}\nrenderQuota(user)`, { user: trial, escapeHtml: (x: string) => x });
+    expect(total).toContain("试用总量");
+    expect(total).toContain("29,999,000");
   });
 });
 
@@ -30,6 +34,15 @@ describe("quota exhaustion classification", () => {
   const freeOnce = (used: number, remaining: number) => ({
     entitlement_id: "e", plan_id: "plan_free_once_1m_v1", day: open, month: open,
     total: { ...open, limit: 1_000_000, used, remaining }
+  });
+
+  it("accounts for trial totals independently of Free and extra credits", () => {
+    const trial = { source: "entitlement" as const, minute, day: open, month: open, total: spent };
+    expect(hasExhaustedWindow(trial)).toBe(true);
+    expect(hasExhaustedWindow({ ...trial, total: partial, free_allowance: freeOnce(1_000_000, 0) })).toBe(false);
+    expect(hasExhaustedWindow({ ...trial, free_allowance: freeOnce(1, 999_999) })).toBe(false);
+    expect(hasExhaustedWindow({ ...trial, token_credits: { subject_id: "s", granted_tokens: 5, charged_tokens: 0,
+      reserved_tokens: 0, balance_tokens: 5, available_tokens: 5, expires_at: null } })).toBe(false);
   });
 
   it("marks a pure one-off Free user exhausted once the lifetime allowance is spent", () => {

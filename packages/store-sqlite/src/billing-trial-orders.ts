@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { GatewayError, type BillingTrialOrder, type TrialOrderList, type TrialOrderQuery, type TrialOrderRecord, type TrialSignupUserPage } from "@codex-gateway/core";
 import { runInTransaction } from "./sql.js";
 
-const selectOrders = `SELECT o.rowid AS seq, o.order_id, o.phone_tail, o.duration, o.daily_tokens, o.status,
+const selectOrders = `SELECT o.rowid AS seq, o.order_id, o.phone_tail, o.duration, o.daily_tokens, o.total_tokens, o.status,
   o.subject_id, o.activation_context, o.registered_at, o.processed_at, e.entitlement_id, e.period_start, e.period_end
   FROM billing_trial_orders o LEFT JOIN billing_events e
   ON e.idempotency_key='shop_trial:order:' || o.order_id AND e.status='applied'`;
@@ -10,9 +10,9 @@ type Row = TrialOrderRecord & {seq: number};
 
 export function register(db: DatabaseSync, order: BillingTrialOrder, phoneHash: string, phoneTail: string, now: Date) {
   return runInTransaction(db, "BEGIN IMMEDIATE", () => {
-    const inserted = db.prepare(`INSERT INTO billing_trial_orders(order_id, payload_hash, phone_hash, phone_tail, duration, daily_tokens, registered_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(order_id) DO NOTHING`)
-      .run(order.orderId, order.payloadHash, phoneHash, phoneTail, order.duration, order.dailyTokens, now.toISOString());
+    const inserted = db.prepare(`INSERT INTO billing_trial_orders(order_id, payload_hash, phone_hash, phone_tail, duration, daily_tokens, total_tokens, registered_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(order_id) DO NOTHING`)
+      .run(order.orderId, order.payloadHash, phoneHash, phoneTail, order.duration, order.dailyTokens, order.totalTokens, now.toISOString());
     if (!inserted.changes) {
       const prior = db.prepare("SELECT payload_hash, phone_hash FROM billing_trial_orders WHERE order_id=?").get(order.orderId)!;
       if (prior.payload_hash !== order.payloadHash) {

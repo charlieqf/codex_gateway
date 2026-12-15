@@ -30,12 +30,13 @@ export type BillingApplyMode = "apply" | "log_only";
 export type BillingEventStatus = "applied" | "failed" | "ignored";
 export const billingTrialProvider = "shop_trial";
 export type TrialDuration = "1w" | "1m" | "3m";
-export interface BillingTrialOrder {
+export type BillingTrialOrder = {
   orderId: string;
   payloadHash: string;
-  duration: TrialDuration;
-  dailyTokens: number;
-}
+} & (
+  | { duration: TrialDuration; dailyTokens: number; totalTokens: null }
+  | { duration: "1w"; dailyTokens: null; totalTokens: 30_000_000 }
+);
 
 export type TrialOrderStatus = "pending" | "applied" | "conflict";
 export interface TrialOrderRecord {
@@ -43,6 +44,7 @@ export interface TrialOrderRecord {
   phone_tail: string | null;
   duration: TrialDuration | null;
   daily_tokens: number | null;
+  total_tokens: number | null;
   status: TrialOrderStatus;
   subject_id: string | null;
   entitlement_id: string | null;

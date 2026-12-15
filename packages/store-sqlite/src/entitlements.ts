@@ -186,7 +186,7 @@ function insertFromPlan(
   input: GrantEntitlementInput,
   now: Date
 ): Entitlement {
-  if (plan.id === trialPlanId) throw new Error("The shop trial requires a registered order with a daily Token allowance.");
+  if (plan.id === trialPlanId) throw new Error("The shop trial requires a registered order with a Token allowance.");
   const period = entitlementPeriod(input.periodKind, input.periodStart, input.periodEnd, now);
   const state: EntitlementState = period.start.getTime() > now.getTime() ? "scheduled" : "active";
   if (input.carryCurrentUsage && (!input.replace || state !== "active")) {

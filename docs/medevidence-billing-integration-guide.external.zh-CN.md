@@ -308,7 +308,8 @@ Content-Type: application/json
 | `order_id` | 小店渠道唯一订单号，1 至 128 个 ASCII 字符，支持字母、数字和 `._:-`。每笔订单对应一个手机号。 |
 | `phone` | 中国大陆手机号，支持 11 位或带 `+86`。使用用户实际登录时要验证的号码。 |
 | `duration` | `1w` 为 7 天，`1m`、`3m` 为 1、3 个日历月。按北京时间保留生效时刻，目标月没有对应日期时取月末。 |
-| `daily_tokens` | 正安全整数。额度固定在该笔试用权益上，每天北京时间 08:00 刷新，未用额度不结转。 |
+| `daily_tokens` | 与 `total_tokens` 二选一。正安全整数，每天北京时间 08:00 刷新，未用额度不结转。 |
+| `total_tokens` | 仅支持 `duration="1w"` 且数值为 `30000000`。生效后 7 天共用 3000 万 Token，跨日、跨月不刷新，用完即止，到期清零。 |
 
 **身份后端对接。** 用户在 MedEvidence 客户端完成正常短信验证后，身份后端通过既有受认证接口传入已验证手机号和自己的稳定用户 ID。首次开户可直接 `POST /subjects` 带 `phone`，也可先 `POST /subjects/resolve` 再开户。Gateway 在同一数据库事务中创建账号、登记登录身份并发放匹配订单的权益。新账号有试用订单时只发试用权益，无订单时沿用默认注册权益。公开的客户端手机号登录接口不领取待激活订单。
 
@@ -318,7 +319,7 @@ Content-Type: application/json
 | --- | --- |
 | `pending` | 已登记，等待匹配的短信开户或关联通知。`subject_id`、`entitlement_id`、生效和到期时间均为空。 |
 | `applied` | 已发放到 `subject_id`。首笔从激活时开始，同档复购按登记顺序从前一期期末顺延。每笔保留自己的 `entitlement_id`、`period_start`、`period_end`，生效区间为左闭右开。 |
-| `conflict` | 已匹配账号，其他有效套餐、暂停套餐或不同日额度的试用与本单冲突。保留原权益，该订单留待运营核对。 |
+| `conflict` | 已匹配账号，其他有效套餐、暂停套餐或额度模式、额度数值不同的试用与本单冲突。保留原权益，该订单留待运营核对。 |
 
 同单同参数重发返回当前订单状态和 `idempotent_replay=true`；同单改手机号、时长或额度返回 `409 idempotency_conflict`。重复的身份通知不会重复发放。试用开放聊天和工具调用。试用用户可沿用原 `subject_id` 通过支付后端购买月付、年付等套餐。主动立即升级使用 `purchase` 和 `replace_current=true`，如需同时取消已排期的权益则明确传 `replace_scheduled=true`。试用订单的来源记录会继续保留。
 

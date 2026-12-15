@@ -174,6 +174,8 @@ export interface TokenUsageSnapshot {
   minute: WindowSnapshot;
   day: WindowSnapshot;
   month: WindowSnapshot;
+  /** Cumulative quota of the current paid entitlement. */
+  total?: WindowSnapshot;
   tokenCredits?: import("./token-credits.js").TokenCreditWallet;
   /** Day/month above are paid usage when this independent base allowance exists. */
   freeAllowance?: {

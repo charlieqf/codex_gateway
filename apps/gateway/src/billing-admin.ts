@@ -3263,20 +3263,29 @@ function recordRealUserIssueAudit(
 }
 
 function registerTrialOrder(options: BillingAdminRouteOptions, body: unknown) {
-  if (!hasExactObjectKeys(body, ["order_id", "phone", "duration", "daily_tokens"])) {
-    throw invalidRequest("Expected order_id, phone, duration and daily_tokens.");
+  const fields = ["order_id", "phone", "duration"];
+  if (!hasExactObjectKeys(body, [...fields, "daily_tokens"]) && !hasExactObjectKeys(body, [...fields, "total_tokens"])) {
+    throw invalidRequest("Expected order_id, phone, duration and exactly one of daily_tokens or total_tokens.");
   }
-  const { order_id: orderId, duration, daily_tokens: dailyTokens } = body;
+  const { order_id: orderId, duration, daily_tokens: dailyTokens, total_tokens: totalTokens } = body;
   const phone = typeof body.phone === "string" && normalizeMainlandChinaPhone(body.phone);
   if (!phone || typeof orderId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(orderId) ||
-      (duration !== "1w" && duration !== "1m" && duration !== "3m") ||
-      typeof dailyTokens !== "number" || !Number.isSafeInteger(dailyTokens) || dailyTokens < 1) {
-    throw invalidRequest("Expected a supported phone, order ID, duration (1w, 1m, 3m) and positive integer daily_tokens.");
+      (duration !== "1w" && duration !== "1m" && duration !== "3m")) {
+    throw invalidRequest("Expected a supported phone, order ID and duration (1w, 1m, 3m).");
+  }
+  let order: BillingTrialOrder;
+  if (duration === "1w" && totalTokens === 30_000_000) {
+    order = { orderId, duration, dailyTokens: null, totalTokens,
+      payloadHash: billingPayloadHash({ orderId, phone, duration, totalTokens }) };
+  } else if (typeof dailyTokens === "number" && Number.isSafeInteger(dailyTokens) && dailyTokens > 0) {
+    // Keep the original fingerprint for replays of existing daily orders.
+    order = { orderId, duration, dailyTokens, totalTokens: null,
+      payloadHash: billingPayloadHash({ orderId, phone, duration, dailyTokens }) };
+  } else {
+    throw invalidRequest("Expected positive integer daily_tokens or total_tokens=30000000 with duration=1w.");
   }
   const store = options.billingStore;
   if (!store) throw serviceUnavailable("Billing store is not configured.");
-  const order: BillingTrialOrder = { orderId, duration, dailyTokens,
-    payloadHash: billingPayloadHash({ orderId, phone, duration, dailyTokens }) };
   if (!options.phoneAuthService) throw serviceUnavailable("Phone lookup is not configured.");
   return store.registerBillingTrialOrder(order, options.phoneAuthService.phoneHash(phone), phone.slice(-4), billingNow(options));
 }

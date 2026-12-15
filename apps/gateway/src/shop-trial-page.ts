@@ -30,7 +30,7 @@ button{cursor:pointer;font-weight:600}button.primary{background:var(--teal);colo
 <script>
 const byId = (id) => document.getElementById(id), keyName = "gatewayBillingAdminToken";
 const userCols = ["账号 ID", "账号状态", "手机尾号", "首次开户（北京时间）", "已关联订单", "已发放订单", "订单明细"];
-const orderCols = ["订单号", "手机尾号", "状态", "领取方式", "时长", "每日 Token", "账号 ID", "登记时间", "权益开始", "权益到期"];
+const orderCols = ["订单号", "手机尾号", "状态", "领取方式", "时长", "Token 额度", "账号 ID", "登记时间", "权益开始", "权益到期"];
 const metricLabels = [["signup_users", "首次开户用户"], ["phones", "下单手机号"], ["orders", "订单总数"], ["applied", "已发放订单"], ["pending", "待激活订单"], ["conflict", "冲突订单"]];
 const statuses = { pending: "待激活", applied: "已发放", conflict: "冲突" }, contexts = { signup: "首次开户", existing: "已有账号" }, durations = { "1w": "一周", "1m": "一个月", "3m": "三个月" };
 const fmt = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -87,7 +87,9 @@ function drawRows(records) {
   byId("empty").hidden = records.length > 0;
   byId("empty").textContent = users ? "没有匹配的首次开户用户。" : "没有匹配的订单。";
   for (const r of records) {
-    const tr = node("tr"), cells = users ? [r.subject_id, { active: "正常", disabled: "已停用", archived: "已归档" }[r.subject_state], tail(r.phone_tail), date(r.signup_at), r.linked_orders, r.applied_orders] : [r.order_id, tail(r.phone_tail), statuses[r.status], contexts[r.activation_context] || "—", durations[r.duration] || "—", r.daily_tokens?.toLocaleString("zh-CN"), r.subject_id, date(r.registered_at), date(r.period_start), date(r.period_end)];
+    const quota = r.total_tokens ? "共 " + r.total_tokens.toLocaleString("zh-CN") :
+      r.daily_tokens ? "每日 " + r.daily_tokens.toLocaleString("zh-CN") : "—";
+    const tr = node("tr"), cells = users ? [r.subject_id, { active: "正常", disabled: "已停用", archived: "已归档" }[r.subject_state], tail(r.phone_tail), date(r.signup_at), r.linked_orders, r.applied_orders] : [r.order_id, tail(r.phone_tail), statuses[r.status], contexts[r.activation_context] || "—", durations[r.duration] || "—", quota, r.subject_id, date(r.registered_at), date(r.period_start), date(r.period_end)];
     for (const value of cells) tr.append(node("td", value ?? "—"));
     if (users) {
       const b = node("button", "查看订单");

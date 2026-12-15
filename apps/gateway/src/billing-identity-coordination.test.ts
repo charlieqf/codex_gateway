@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { generateKeyPairSync } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultFeaturePolicy, decryptSecret, encryptSecret, issueAccessCredential, issueUnifiedClientKey, phoneSignupFreePlan, phoneSignupFreePlanId, type Subject } from "@codex-gateway/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultFeaturePolicy, decryptSecret, encryptSecret, issueAccessCredential, issueUnifiedClientKey, phoneSignupFreePlan, phoneSignupFreePlanId, publicTokenUsage, type Subject } from "@codex-gateway/core";
 import { createSqliteStore, SqliteTokenBudgetLimiter } from "@codex-gateway/store-sqlite";
 import { registerBillingAdminRoutes, type BillingAdminRouteOptions } from "./billing-admin.js";
 import { PhoneAuthService, phoneAuthGatewayOrigin } from "./services/phone-auth-service.js";
@@ -86,6 +86,7 @@ describe("shop trial orders", () => {
   const url = "/gateway/admin/billing/v1/trial-orders";
   const headers = {authorization: `Bearer ${adminToken}`};
   const order = {order_id: "wx-101", phone: "13800138000", duration: "1w", daily_tokens: 100};
+  const weekly = {order_id: "wx-week", phone: order.phone, duration: "1w", total_tokens: 30_000_000};
   const post = (f: ReturnType<typeof fixture>, changes: Record<string, unknown> = {}) =>
     f.app.inject({method: "POST", url, headers, payload: {...order, ...changes}});
 
@@ -125,6 +126,94 @@ describe("shop trial orders", () => {
     expect((await f.resolve("sms-user")).json().status).toBe("linked");
     expect(f.store.listBillingEvents().events).toHaveLength(1);
     expect(f.store.entitlementAccessForSubject(id, new Date(receipt.period_end)).status).toBe("expired");
+  });
+
+  it("accepts only the fixed weekly total and queues repeat orders without mixing daily and total quotas", async () => {
+    const f = fixture();
+    const register = (payload: Record<string, unknown>) => f.app.inject({method: "POST", url, headers, payload});
+    for (const changes of [{daily_tokens: 100}, {total_tokens: 1}, {total_tokens: "30000000"}, {duration: "1m"}]) {
+      expect((await register({...weekly, ...changes})).statusCode).toBe(400);
+    }
+    expect((await register(weekly)).json()).toMatchObject({status: "pending", daily_tokens: null, total_tokens: 30_000_000});
+    expect((await post(f, {order_id: weekly.order_id})).statusCode).toBe(409);
+    await register({...weekly, order_id: "repeat"});
+    await post(f);
+    const subjectId = (await f.create("weekly", "signup-weekly", order.phone)).json().subject.id;
+    const receipt = (await register(weekly)).json();
+    expect(receipt).toMatchObject({idempotent_replay: true, status: "applied", activation_context: "signup",
+      period_start: now.toISOString(), period_end: "2026-09-16T00:00:00.000Z"});
+    expect((await query(f)).json().orders).toMatchObject([
+      {order_id: order.order_id, status: "conflict"},
+      {order_id: "repeat", status: "applied", period_start: receipt.period_end, total_tokens: 30_000_000},
+      {order_id: weekly.order_id, entitlement_id: receipt.entitlement_id, total_tokens: 30_000_000}
+    ]);
+    expect(f.store.listEntitlements({subjectId})).toHaveLength(2);
+    expect(f.store.entitlementAccessForSubject(subjectId, new Date(receipt.period_end))).toMatchObject({
+      entitlement: {periodStart: new Date(receipt.period_end), policySnapshot: {tokensTotal: 30_000_000}}
+    });
+  });
+
+  it("shares one trial balance across the UTC month boundary, including outstanding reservations", async () => {
+    const f = fixture();
+    const {subject, backing} = f.seed();
+    const start = new Date("2026-09-30T22:00:00Z");
+    f.routeOptions.now = () => start;
+    await f.app.inject({method: "POST", url, headers, payload: weekly});
+    await f.resolve("weekly-user");
+    const receipt = (await query(f)).json().orders[0];
+    const trial = f.store.getEntitlement(receipt.entitlement_id)!;
+    expect(trial.policySnapshot).toMatchObject({tokensPerDay: null, tokensPerMonth: null, tokensTotal: 30_000_000});
+    const limiter = new SqliteTokenBudgetLimiter({db: f.store.database});
+    const budget = {subjectId: subject.id, entitlementId: trial.id, policy: trial.policySnapshot,
+      entitlementPeriodStart: trial.periodStart, entitlementPeriodEnd: trial.periodEnd};
+    const acquire = (requestId: string, tokens: number, at: Date) => limiter.acquire({...budget, now: at, requestId,
+      credentialId: backing.record.id, estimatedPromptTokens: tokens, scope: "code", provider: null, upstreamAccountId: null});
+    const spend = async (requestId: string, tokens: number, at: Date) => {
+      const result = await acquire(requestId, tokens, at);
+      if (!result.ok) throw result.error;
+      await limiter.finalize({reservationId: result.reservationId, usage: {promptTokens: tokens, completionTokens: 0, totalTokens: tokens}, now: at});
+    };
+    for (let i = 0; i < 49; i++) await spend("minute-" + i, 600_000, new Date(start.getTime() + i * 60_000));
+    const last = await acquire("last", 600_000, new Date("2026-09-30T23:59:59Z"));
+    if (!last.ok) throw last.error;
+    const next = new Date("2026-10-01T00:00:00Z");
+    expect(publicTokenUsage(await limiter.getCurrentUsage({...budget, now: next}))).toMatchObject({
+      total: {limit: 30_000_000, used: 29_400_000, reserved: 600_000, remaining: 0,
+        window_start: start.toISOString(), window_end: receipt.period_end}
+    });
+    expect(await acquire("concurrent", 1, next)).toMatchObject({ok: false, limitKind: "token_total", details: {window: "period"}});
+    await limiter.finalize({reservationId: last.reservationId, now: next,
+      usage: {promptTokens: 600_000, completionTokens: 1, totalTokens: 600_001}});
+    expect(await limiter.getCurrentUsage({...budget, now: next})).toMatchObject({total: {used: 30_000_000, reserved: 0, remaining: 0}});
+    expect(await acquire("blocked", 1, next)).toMatchObject({ok: false, limitKind: "token_total"});
+    f.store.grantTokenCredits({subjectId: subject.id, idempotencyKey: "weekly-extra", provider: "test", externalEventId: "extra",
+      eventType: "gift", tokens: 5, reason: "fixture", now: next});
+    await spend("extra", 5, next);
+    expect(f.store.getTokenCreditWallet(subject.id, next).chargedTokens).toBe(5);
+    expect(f.store.entitlementAccessForSubject(subject.id, new Date(receipt.period_end)).status).toBe("expired");
+  });
+
+  it("respects stricter credential limits on a weekly trial and spends credits only above the effective quota", async () => {
+    const f = fixture();
+    const {subject, backing} = f.seed();
+    await f.app.inject({method: "POST", url, headers, payload: weekly});
+    await f.resolve("limited-buyer");
+    const trial = f.store.getEntitlement((await query(f)).json().orders[0].entitlement_id)!;
+    const limiter = new SqliteTokenBudgetLimiter({db: f.store.database});
+    const budget = {subjectId: subject.id, entitlementId: trial.id, now,
+      policy: {...trial.policySnapshot, tokensTotal: 100}};
+    const acquire = (requestId: string, tokens: number, daily: number | null = null) => limiter.acquire({...budget,
+      policy: {...budget.policy, tokensPerDay: daily}, requestId, credentialId: backing.record.id,
+      estimatedPromptTokens: tokens, scope: "code", provider: null, upstreamAccountId: null});
+    expect(await acquire("over", 101)).toMatchObject({ok: false, limitKind: "token_total"});
+    f.store.grantTokenCredits({subjectId: subject.id, idempotencyKey: "weekly-credit", provider: "test",
+      externalEventId: "weekly-credit", eventType: "gift", tokens: 5, reason: "fixture", now});
+    const result = await acquire("split", 65, 60);
+    if (!result.ok) throw result.error;
+    await limiter.finalize({reservationId: result.reservationId, usage: {promptTokens: 65, completionTokens: 0, totalTokens: 65}, now});
+    expect(await limiter.getCurrentUsage(budget)).toMatchObject({
+      total: {limit: 100, used: 60, remaining: 40}, tokenCredits: {chargedTokens: 5}
+    });
   });
 
   it("keeps failed activation pending and rolls back the new subject, identity and default allowance", async () => {
@@ -290,6 +379,10 @@ describe("shop trial orders", () => {
 });
 
 describe("issuance recovery against the billing ledger", () => {
+  // Active-key lookups use the system clock, while the fixture issues keys relative to its fixed date.
+  beforeEach(() => { vi.setSystemTime(now); });
+  afterEach(() => { vi.useRealTimers(); });
+
   const headers = {authorization: `Bearer ${adminToken}`};
   async function waitJob(app: ReturnType<typeof Fastify>, jobId: string) {
     for (let attempt = 0; attempt < 50; attempt++) {

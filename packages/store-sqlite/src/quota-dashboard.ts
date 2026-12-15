@@ -373,19 +373,13 @@ export function hasExhaustedWindow(usage: PublicTokenUsage | null): boolean {
     return false;
   }
   if (usage.minute.remaining === 0) return true;
-  // Exhausted means every constrained window is at zero: a paid user with an
-  // unspent one-off Free allowance still has quota, while a pure Free user
-  // whose lifetime allowance is spent has none even though day/month limits
-  // are null.
-  const constrained: Array<{ remaining: number | null }> = [usage.day, usage.month];
+  if (usage.token_credits && usage.token_credits.available_tokens > 0) return false;
+  // Free and paid balances are independent. Within a balance the tightest limit wins.
   const free = usage.free_allowance;
-  if (free?.total) {
-    constrained.push(free.total);
-  } else if (free) {
-    constrained.push(free.day, free.month);
-  }
-  return constrained.some((window) => window.remaining === 0) &&
-    constrained.every((window) => window.remaining === null || window.remaining === 0);
+  if (free && (free.total ? free.total.remaining !== 0 : free.day.remaining !== 0 && free.month.remaining !== 0)) return false;
+  if (usage.total?.remaining === 0 || usage.day.remaining === 0 || usage.month.remaining === 0) return true;
+  // A one-off Free account has no separate paid window.
+  return !!free && !usage.total && usage.day.limit === null && usage.month.limit === null;
 }
 
 function summarizeUsageRows(rows: RequestUsageReportRow[]): UsageSummary {
@@ -1354,8 +1348,9 @@ function renderQuotaDashboardDocument(input: {
         renderWindow("分钟", user.token_usage.minute) +
         (free && free.total ? renderWindow("免费累计", free.total) : '') +
         (free ? renderWindow("免费日", free.day) : '') +
-        renderWindow(free ? "付费日" : "日", user.token_usage.day) +
-        renderWindow(free ? "付费周期" : "周期", user.token_usage.month) +
+        (user.token_usage.total ? renderWindow("试用总量", user.token_usage.total) : '') +
+        (!user.token_usage.total || user.token_usage.day.limit !== null ? renderWindow(free ? "付费日" : "日", user.token_usage.day) : '') +
+        (!user.token_usage.total || user.token_usage.month.limit !== null ? renderWindow(free ? "付费周期" : "周期", user.token_usage.month) : '') +
         '</div>' +
         '<div class="subtle">单请求预留：' + formatNumber(user.internal_reserve_tokens_per_request) +
         '；缺失 usage：' + escapeHtml(user.internal_missing_usage_charge || "n/a") + '</div>';

@@ -18,6 +18,7 @@ export function publicTokenUsage(usage: TokenUsageSnapshot) {
     minute: publicTokenWindow(usage.minute),
     day: publicTokenWindow(usage.day),
     month: publicTokenWindow(usage.month),
+    ...(usage.total ? { total: publicTokenWindow(usage.total) } : {}),
     ...(usage.freeAllowance ? {
       accounting_mode: "free_then_paid_v1",
       free_allowance: {

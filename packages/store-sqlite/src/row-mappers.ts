@@ -599,6 +599,7 @@ export function rowToRequestUsageReport(row: unknown): RequestUsageReportRow {
     token_minute: number;
     token_day: number;
     token_month: number;
+    token_total: number;
     token_request_prompt: number;
     token_request_total: number;
     over_request_limit: number;
@@ -644,6 +645,7 @@ export function rowToRequestUsageReport(row: unknown): RequestUsageReportRow {
       token_minute: value.token_minute,
       token_day: value.token_day,
       token_month: value.token_month,
+      token_total: value.token_total,
       token_request_prompt: value.token_request_prompt,
       token_request_total: value.token_request_total
     },
