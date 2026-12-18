@@ -203,6 +203,50 @@ describe("retail Billing periods and current Desktop credential coverage", () =>
     expect(f.store.getUnifiedClientKeyByPrefix(f.key.record.prefix)?.expiresAt).toEqual(f.key.record.expiresAt);
   });
 
+  it("resets a mid-month purchase on the first but does not issue a second balance on renewal", async () => {
+    const f = fixture();
+    const boundary = new Date("2026-10-14T03:41:27.867Z");
+    const first = f.event({ planId: monthly, periodKind: "monthly", periodEnd: boundary }).entitlement!;
+    const next = f.event({ planId: monthly, periodKind: "monthly", eventType: "renew", periodStart: boundary,
+      periodEnd: new Date("2026-11-14T03:41:27.867Z"), externalOrderId: "second", idempotencyKey: "renew" }).entitlement!;
+    const limiter = createSqliteTokenBudgetLimiter({ db: f.store.database });
+    const input = (e: typeof first, time: Date) => ({ subjectId: e.subjectId, entitlementId: e.id,
+      entitlementPeriodStart: e.periodStart, entitlementPeriodEnd: e.periodEnd, policy: e.policySnapshot, now: time });
+    const reserve = async (time: Date) => {
+      const r = await limiter.acquire({ ...input(first, time), requestId: time.toISOString(), credentialId: f.credential.record.id,
+        scope: "code", upstreamAccountId: null, provider: null, estimatedPromptTokens: 4000 });
+      if (!r.ok) throw r.error;
+      return r.reservationId;
+    };
+    const usage = { totalTokens: 4000, promptTokens: 3990, completionTokens: 10 };
+    await limiter.finalize({ reservationId: await reserve(start), usage, now: start });
+    expect((await limiter.getCurrentUsage(input(first, start))).month).toMatchObject({ used: 4000, windowEnd: "2026-10-01T00:00:00.000Z" });
+    const oct = new Date("2026-10-01T00:00:00Z");
+    expect((await limiter.getCurrentUsage(input(first, oct))).month.used).toBe(0);
+    await limiter.finalize({ reservationId: await reserve(oct), usage, now: oct });
+    const pending = await reserve(new Date(boundary.getTime() - 1000));
+    expect((await limiter.getCurrentUsage(input(next, boundary))).month).toMatchObject({ used: 4000, reserved: 4000 });
+    await limiter.finalize({ reservationId: pending, usage, now: boundary });
+    expect((await limiter.getCurrentUsage(input(next, boundary))).month).toMatchObject({ used: 8000, reserved: 0 });
+    const reset = await limiter.resetUsage({ ...input(next, boundary), windows: ["month"] });
+    expect(reset.after.month.used).toBe(0);
+    expect((await limiter.getCurrentUsage(input(first, start))).month.used).toBe(4000);
+  });
+
+  it("keeps the offline seven-day card's single allowance across month-end", async () => {
+    const f = fixture();
+    const planId = "plan_offline_1_live_week_30m_v1";
+    const from = new Date("2026-09-29T12:00:00Z"), to = new Date("2026-10-06T12:00:00Z");
+    f.store.createPlan({ id: planId, displayName: "Week", scopeAllowlist: ["code"], now,
+      policy: { tokensPerMinute: 600_000, tokensPerDay: null, tokensPerMonth: 30_000_000, tokensTotal: null,
+        maxPromptTokensPerRequest: null, maxTotalTokensPerRequest: null, reserveTokensPerRequest: 0, missingUsageCharge: "none" } });
+    const e = f.event({ planId, periodStart: from, periodEnd: to, now: from }).entitlement!;
+    const limiter = createSqliteTokenBudgetLimiter({ db: f.store.database });
+    const report = await limiter.getCurrentUsage({ subjectId: e.subjectId, entitlementId: e.id,
+      entitlementPeriodStart: from, entitlementPeriodEnd: to, policy: e.policySnapshot, now: new Date("2026-10-02T00:00:00Z") });
+    expect(report.month).toMatchObject({ limit: 30_000_000, windowStart: from.toISOString(), windowEnd: to.toISOString() });
+  });
+
   it("books a valid yearly purchase into a UTC calendar month and starts a fresh month in October", async () => {
     const f = fixture();
     const entitlement = f.event().entitlement!;

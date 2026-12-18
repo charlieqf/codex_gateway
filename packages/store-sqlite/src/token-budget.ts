@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { runInTransaction } from "./sql.js";
 import { reverseProvisionalSettlement, type SettlementAllocation } from "./token-settlements.js";
-import { activeFreeAllowance, isFreeAllowance, isRetailPaidPlan, trialPlanId } from "./free-allowance.js";
+import { activeFreeAllowance, isFreeAllowance, isRetailPaidPlan, paidMembershipPlanIds, trialPlanId } from "./free-allowance.js";
 import { get as getEntitlement } from "./entitlement-queries.js";
 import { findWallet as findCreditWallet, settleChargeInTransaction } from "./token-credits.js";
 import {
@@ -81,6 +81,10 @@ export interface TokenReservationListRow {
   reasoningEffort: string | null;
   overRequestLimit: boolean;
 }
+
+const calendarMonthPlans = [...paidMembershipPlanIds,
+  "plan_offline_3_standard_monthly_500m_v1", "plan_offline_4_standard_yearly_800m_v1"];
+const weekCardPlan = "plan_offline_1_live_week_30m_v1";
 
 interface WindowBoundaries {
   minute: Date;
@@ -538,28 +542,30 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
       let expired = 0;
       for (const kind of kinds) {
         const windowStart = tokenWindowStart(kind, windows);
-        // A shared request cannot be finalized by resetting just one of its
-        // ledgers. Reject atomically and let its actual usage settle first.
-        if (input.entitlementId) {
-          const pending = this.db.prepare(`SELECT 1 FROM token_reservations
-            WHERE subject_id = ? AND free_entitlement_id IS NOT NULL AND finalized_at IS NULL
-              AND ((entitlement_id = ? AND ${kind}_window_start = ?)
-                OR (free_entitlement_id = ? AND ${kind === "month" ? "free_month_window_start" : `${kind}_window_start`} = ?))
-            LIMIT 1`).get(input.subjectId, input.entitlementId, windowStart.toISOString(),
-              input.entitlementId, windowStart.toISOString());
-          if (pending) {
-            throw new GatewayError({ code: "quota_reset_conflict", httpStatus: 409,
-              message: "免费与付费额度有关联请求尚未结算，请等待请求结束后重试额度重置。" });
+        for (const id of this.windowIds(input.subjectId, input.entitlementId ?? null, kind, windowStart)) {
+          // A shared request cannot be finalized by resetting just one of its
+          // ledgers. Reject atomically and let its actual usage settle first.
+          if (id) {
+            const pending = this.db.prepare(`SELECT 1 FROM token_reservations
+              WHERE subject_id = ? AND free_entitlement_id IS NOT NULL AND finalized_at IS NULL
+                AND ((entitlement_id = ? AND ${kind}_window_start = ?)
+                  OR (free_entitlement_id = ? AND ${kind === "month" ? "free_month_window_start" : `${kind}_window_start`} = ?))
+              LIMIT 1`).get(input.subjectId, id, windowStart.toISOString(),
+                id, windowStart.toISOString());
+            if (pending) {
+              throw new GatewayError({ code: "quota_reset_conflict", httpStatus: 409,
+                message: "免费与付费额度有关联请求尚未结算，请等待请求结束后重试额度重置。" });
+            }
           }
+          this.deleteUsageWindow(input.subjectId, id, kind, windowStart);
+          expired += this.finalizeActiveReservationsForReset(
+            input.subjectId,
+            id,
+            kind,
+            windowStart,
+            now
+          );
         }
-        this.deleteUsageWindow(input.subjectId, input.entitlementId ?? null, kind, windowStart);
-        expired += this.finalizeActiveReservationsForReset(
-          input.subjectId,
-          input.entitlementId ?? null,
-          kind,
-          windowStart,
-          now
-        );
       }
       return expired;
     });
@@ -944,12 +950,8 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
     return free && (!input.scope || free.scopeAllowlist.includes(input.scope)) ? free : null;
   }
 
-  /**
-   * "monthly" entitlements anchor their month window to the billing period so
-   * the monthly limit never spans two calendar months of one period. One-off
-   * periods (for example yearly grants) span several months, so their monthly
-   * limit applies per UTC calendar month instead of across the whole period.
-   */
+  // Subscription dates govern access. Standard memberships reset at UTC month
+  // boundaries, while a seven-day card has a single balance across month-end.
   private paidWindowBoundaries(input: {
     subjectId: string;
     entitlementId?: string | null;
@@ -961,7 +963,8 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
       return windowBoundaries(now);
     }
     const entitlement = input.entitlementId ? getEntitlement(this.db, input.entitlementId) : null;
-    if (entitlement?.subjectId === input.subjectId && entitlement.periodKind !== "monthly") {
+    if (entitlement?.subjectId === input.subjectId && entitlement.planId !== weekCardPlan &&
+        (entitlement.periodKind !== "monthly" || calendarMonthPlans.includes(entitlement.planId))) {
       return windowBoundaries(now);
     }
     return windowBoundaries(now, period);
@@ -1049,7 +1052,30 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
     };
   }
 
+  // Renewals have distinct ledgers. Read and reset the same month's ledgers
+  // together without moving usage or outstanding reservations between grants.
+  private windowIds(subjectId: string, id: string | null, kind: TokenWindowKind | "period", start: Date | string) {
+    if (!id || kind !== "month") return [id];
+    const siblings = this.db.prepare(`SELECT e.id FROM entitlements current
+      JOIN entitlements e ON e.subject_id = current.subject_id AND e.plan_id = current.plan_id
+      WHERE current.id = ? AND current.subject_id = ? AND e.id <> current.id
+        AND current.plan_id IN (${calendarMonthPlans.map(() => "?").join(",")})
+        AND e.period_start < ? AND (e.period_end IS NULL OR e.period_end > ?)`)
+      .all(id, subjectId, ...calendarMonthPlans, windowEnd("month", new Date(start)).toISOString(), iso(start));
+    return [id, ...siblings.map(row => String(row.id))];
+  }
+
   private windowUsed(
+    subjectId: string,
+    entitlementId: string | null,
+    kind: "minute" | "day" | "month" | "period",
+    windowStart: Date | string
+  ): number {
+    return this.windowIds(subjectId, entitlementId, kind, windowStart).reduce<number>((sum, id) =>
+      sum + this.ledgerUsed(subjectId, id, kind, windowStart), 0);
+  }
+
+  private ledgerUsed(
     subjectId: string,
     entitlementId: string | null,
     kind: "minute" | "day" | "month" | "period",
@@ -1084,6 +1110,18 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
     windowStart: Date | string,
     now: Date,
     ledger: "primary" | "free" = "primary"
+  ): number {
+    return this.windowIds(subjectId, entitlementId, kind, windowStart).reduce<number>((sum, id) =>
+      sum + this.ledgerReserved(subjectId, id, kind, windowStart, now, ledger), 0);
+  }
+
+  private ledgerReserved(
+    subjectId: string,
+    entitlementId: string | null,
+    kind: "minute" | "day" | "month" | "period",
+    windowStart: Date | string,
+    now: Date,
+    ledger: "primary" | "free"
   ): number {
     // The lifetime Free window shares the reservation's free_month_window_start
     // column, which stores the allowance window start for both semantics.
