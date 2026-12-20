@@ -202,6 +202,7 @@ import { registerImagingRoutes } from "./imaging/routes.js";
 import { resolveImagingService } from "./imaging/runtime.js";
 import { isClinicalRoute, registerClinicalRoutes } from "./clinical/routes.js";
 import { isDocumentRoute, registerDocumentRoutes } from "./documents/routes.js";
+import { isTenderRoute, registerTenderRoutes } from "./tenders/routes.js";
 import { isSubtitleRoute, registerSubtitleRoutes } from "./subtitles/routes.js";
 import { createSubtitleCleaner } from "./subtitles/clean.js";
 import { resolveClinicalService } from "./clinical/runtime.js";
@@ -908,10 +909,14 @@ export function buildGateway(options: GatewayOptions = {}) {
     }
   });
 
+  function skipModelHooks(request: FastifyRequest) {
+    const { url } = request;
+    return request.routeOptions.config?.public || isClinicalRoute(url) || isDocumentRoute(url)
+      || isSubtitleRoute(url) || isTenderRoute(url);
+  }
+
   app.addHook("preHandler", async (request) => {
-    if (!request.routeOptions.config?.public && !isClinicalRoute(request.url) && !isDocumentRoute(request.url) && !isSubtitleRoute(request.url)) {
-      applyClientTurnHeaders(request);
-    }
+    if (!skipModelHooks(request)) applyClientTurnHeaders(request);
   });
 
   // Authenticate first, then recover/admit a logical call before model limits.
@@ -924,9 +929,7 @@ export function buildGateway(options: GatewayOptions = {}) {
   );
 
   app.addHook("preHandler", async (request) => {
-    if (request.routeOptions.config?.public || isClinicalRoute(request.url) || isDocumentRoute(request.url) || isSubtitleRoute(request.url)) {
-      return;
-    }
+    if (skipModelHooks(request)) return;
     await cleanupExpiredTokenReservations(tokenBudgetLimiter, request.log, clock());
   });
 
@@ -960,6 +963,7 @@ export function buildGateway(options: GatewayOptions = {}) {
   registerImagingRoutes(app, options.imagingService === undefined
     ? resolveImagingService(process.env, app.log) : options.imagingService);
   registerDocumentRoutes(app, options.documentEvidence ?? process.env);
+  registerTenderRoutes(app, options.tenderDirectory ?? process.env.CODEX_TENDER_DIRECTORY);
   registerSubtitleRoutes(app, options.subtitleService ?? process.env, undefined, createSubtitleCleaner(publicModelRegistry, chatRuntimeDispatcher));
   registerClinicalRoutes(app, "aipal", options.aipalService === undefined ? resolveClinicalService("aipal", process.env, app.log) : options.aipalService);
   registerClinicalRoutes(app, "panecho", options.panechoService === undefined ? resolveClinicalService("panecho", process.env, app.log) : options.panechoService);

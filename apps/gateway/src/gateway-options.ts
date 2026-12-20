@@ -112,6 +112,7 @@ export interface GatewayOptions {
   visionAssetService?: VisionAssetService | null;
   imagingService?: ImagingService | null;
   documentEvidence?: NodeJS.ProcessEnv;
+  tenderDirectory?: string;
   subtitleService?: NodeJS.ProcessEnv;
   aipalService?: ClinicalService | null;
   panechoService?: ClinicalService | null;
