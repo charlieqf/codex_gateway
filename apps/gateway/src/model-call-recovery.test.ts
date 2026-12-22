@@ -341,7 +341,14 @@ describe("durable model call recovery", () => {
     expect(next.calls.count).toBe(0);
   });
 
-  it.each([-300_001, -300_000, 60_000, 60_001, 101_002])("checks the new call ID admission boundary (offset %i ms)", async (offsetMs) => {
+  it.each([
+    [-300_001, 409],
+    [-300_000, 200],
+    [-120_000, 200],
+    [69_000, 200],
+    [120_000, 200],
+    [120_001, 409],
+  ])("checks the new call ID admission boundary (offset %i ms)", async (offsetMs, status) => {
     const serverTimeMs = 1_795_569_034_317;
     const f = fixture(undefined, () => serverTimeMs);
     const id = `${serverTimeMs + offsetMs}_${randomUUID()}`;
@@ -349,12 +356,11 @@ describe("durable model call recovery", () => {
       method: "POST", url: "/v1/chat/completions",
       headers: { authorization: "user-a", [modelCallHeader]: id }, payload: {},
     });
-    if (offsetMs === -300_000 || offsetMs === 60_000) {
-      expect(response.statusCode).toBe(200);
+    expect(response.statusCode).toBe(status);
+    if (status === 200) {
       expect(f.calls.count).toBe(1);
       return;
     }
-    expect(response.statusCode).toBe(409);
     expect(response.json().error).toMatchObject({
       code: "model_call_timestamp_out_of_window", server_time_ms: serverTimeMs,
       offset_ms: offsetMs, retry_contract_version: 1, automatic_retry_allowed: false,

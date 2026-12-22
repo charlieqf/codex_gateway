@@ -231,7 +231,7 @@ export function registerModelCallRecovery(
     if (!existing) {
       const serverTimeMs = now();
       const offsetMs = Number(match[1]) - serverTimeMs;
-      if (offsetMs < -300_000 || offsetMs > 60_000) {
+      if (offsetMs < -300_000 || offsetMs > 120_000) {
         return reply.code(409).send(error("model_call_timestamp_out_of_window", {
           server_time_ms: serverTimeMs,
           offset_ms: offsetMs,

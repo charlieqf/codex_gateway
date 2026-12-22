@@ -70,7 +70,7 @@ session/turn ID 与文件交付 manifest 绑定，不能当作普通日志头忽
 
 新调用准入与恢复流量使用两个独立预算，各为每主体每分钟 120 次、每 UTC 日 10,000 次、短操作并发 4。查询及同 ID POST 回放使用恢复预算，不能消耗新调用准入预算；准入耗尽也不能阻止查询和回放。新调用在数据库准入完成后释放短操作并发。恢复限流返回 429 `model_call_query_limited`，新调用准入限流返回 429 `model_call_admission_limited`；两者都返回实际窗口计算的 `Retry-After`。客户端应遵守，并同时受任务总 deadline 约束。回执保护本身的拒绝不创建新回执。
 
-新 ID 时间戳必须处于服务端当前时间的前 5 分钟至后 1 分钟窗口内，含两端。客户端应在实际模型步骤准备发送时创建 ID。
+新 ID 时间戳最多可比服务端当前时间落后 5 分钟或超前 2 分钟，含两端。客户端应在实际模型步骤准备发送时创建 ID。
 
 **2026-11-25 联调变更（已上线并通过公网验证）**：同主体、同 scope 下查无回执且 ID 时间戳超窗时，POST 返回 HTTP 409，`error.code` 为 `model_call_timestamp_out_of_window`。本次请求在准入前结束，上游执行次数为 0，也不创建回执。`error.server_time_ms` 是准入检查时的服务器 Unix 毫秒时间，`error.offset_ms` 为调用 ID 时间戳减去该值。正值表示 ID 超前，负值表示 ID 滞后。响应沿用 `error.retry_contract_version: 1` 和 `error.automatic_retry_allowed: false`。
 
