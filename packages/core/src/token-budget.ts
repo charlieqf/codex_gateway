@@ -41,6 +41,7 @@ export type LimitKind =
   | "research_global_queue";
 
 export interface AcquireInput {
+  admitModel?: () => void;
   requestId: string;
   credentialId: string;
   subjectId: string;
@@ -110,6 +111,7 @@ export interface FinalizeInput {
 }
 
 export interface SoftWriteBeginInput {
+  admitModel?: () => void;
   requestId: string;
   credentialId: string;
   subjectId: string;

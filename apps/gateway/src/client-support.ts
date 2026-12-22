@@ -98,7 +98,7 @@ export function parseSupportReport(value: unknown): SupportReport | null {
   if (!validate(value)) return null;
   if (value.kind === "automatic" && value.diagnostics !== undefined) return null;
   // No free text is accepted. Reject recognizable credentials/phones even in otherwise valid IDs/codes.
-  if (/(?:cgu_live_|sk_live_|sk-|rft_|bearer_|eyJ[A-Za-z0-9_-]{16}|(?<!\d)1[3-9]\d{9}(?!\d))/i.test(JSON.stringify(value))) return null;
+  if (/(?:cgu_live_|cgd_[rgm]_|sk_live_|sk-|rft_|bearer_|eyJ[A-Za-z0-9_-]{16}|(?<!\d)1[3-9]\d{9}(?!\d))/i.test(JSON.stringify(value))) return null;
   const times = [value.occurred_at, ...(value.diagnostics ?? []).map(item => item.occurred_at)];
   if (times.some(time => {
     const normalized = time.replace(/(?:\.(\d{1,3}))?Z$/, (_, fraction: string | undefined) => `.${(fraction ?? "").padEnd(3, "0")}Z`);

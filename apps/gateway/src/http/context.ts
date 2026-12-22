@@ -28,6 +28,10 @@ import type { IdentityRequestAuditContext } from "./identity-request-audit.js";
 export type GatewayResponseDialect = "gateway" | "openai" | "research";
 
 export interface GatewayRequestContext {
+  grantId?: string;
+  devicePrefix?: string;
+  rateKey?: string;
+  admitModel?: () => void;
   subject: Subject;
   upstreamAccount: UpstreamAccount;
   provider: ProviderAdapter;

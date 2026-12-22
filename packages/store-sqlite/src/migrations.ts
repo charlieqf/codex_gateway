@@ -1344,6 +1344,29 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
     ALTER TABLE billing_trial_orders ADD COLUMN total_tokens INTEGER
       CHECK(total_tokens IS NULL OR (duration IS '1w' AND daily_tokens IS NULL AND total_tokens = 30000000));
   `, logger);
+  if (!eventOnlySchema) applyMigration(db, 56, `
+    CREATE TABLE device_accounts (
+      subject_id TEXT PRIMARY KEY NOT NULL REFERENCES subjects(id),
+      switched_at INTEGER NOT NULL,
+      rate_key TEXT NOT NULL,
+      v2_user_id TEXT NOT NULL UNIQUE,
+      exempt INTEGER NOT NULL DEFAULT 0 CHECK(exempt IN (0,1))
+    );
+    CREATE TABLE device_credentials (
+      digest TEXT PRIMARY KEY NOT NULL,
+      grant_id TEXT NOT NULL REFERENCES device_grants(id),
+      key_id TEXT NOT NULL REFERENCES unified_client_keys(id),
+      credential_id TEXT NOT NULL REFERENCES access_credentials(id),
+      purpose TEXT NOT NULL CHECK(purpose IN ('resolve','gateway','medevidence')),
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX idx_device_credentials_expiry ON device_credentials(expires_at);
+    CREATE TABLE device_model_calls (
+      grant_id TEXT NOT NULL REFERENCES device_grants(id),
+      call_id TEXT NOT NULL,
+      PRIMARY KEY(grant_id, call_id)
+    );
+  `, logger);
 }
 
 export function migrateClientEventsSchema(db: DatabaseSync): void {

@@ -11,13 +11,16 @@ import {
   type PlanEntitlementStore,
   type ProviderAdapter,
   type Subject,
-  type SubjectStore,
+  checkAccessCredentialState,
+  toGatewayError,
+  unifiedClientKeyTokenPrefix,
   type UnifiedClientKeyRecord,
   type UnifiedClientKeyStore,
   type UpstreamAccount,
   verifyAccessCredentialToken,
   verifyUnifiedClientKeyToken
 } from "@codex-gateway/core";
+import type { DesktopDevices } from "./device-access.js";
 import { type GatewayRequestContext } from "../http/context.js";
 
 export function parseClientSubscriptionPauseRequest(
@@ -267,39 +270,50 @@ export function authenticateUnifiedClientKeyBearer(
   request: FastifyRequest,
   options: {
     store: UnifiedClientKeyStore;
-    subjectStore: SubjectStore;
-    now?: () => Date;
+    credentialStore: CredentialAuthStore;
+    devices?: DesktopDevices;
+    now: () => Date;
   }
-): { record: NonNullable<ReturnType<UnifiedClientKeyStore["getUnifiedClientKeyByPrefix"]>>; subject: Subject } | GatewayError {
+) {
   const token = bearerToken(request);
-  if (token instanceof GatewayError) {
-    return token;
-  }
+  if (token instanceof GatewayError) return token;
 
-  const prefix = extractUnifiedClientKeyPrefix(token);
-  if (!prefix) {
-    return invalidUnifiedKeyError();
-  }
+  const { store, credentialStore, devices } = options;
+  const now = options.now();
+  try {
+    const bound = devices?.resolver(token);
+    let record: UnifiedClientKeyRecord;
+    if (bound) {
+      record = bound.record;
+    } else {
+      const prefix = extractUnifiedClientKeyPrefix(token);
+      const shared = prefix && store.getUnifiedClientKeyByPrefix(prefix);
+      if (!shared) return invalidUnifiedKeyError();
+      const error = verifyUnifiedClientKeyToken(token, shared, now);
+      if (error) return error;
+      record = shared;
+    }
 
-  const record = options.store.getUnifiedClientKeyByPrefix(prefix);
-  if (!record) {
-    return invalidUnifiedKeyError();
+    const subject = credentialStore.getSubject(record.subjectId);
+    if (!subject) return invalidUnifiedKeyError();
+    if (subject.state !== "active") return accountDisabledError();
+    const backing = credentialStore.getAccessCredentialByPrefix(record.codexCredentialPrefix);
+    if (!backing || backing.id !== record.codexCredentialId || backing.subjectId !== subject.id) {
+      return invalidUnifiedKeyError();
+    }
+    const stateError = checkAccessCredentialState(backing, now);
+    if (stateError) return stateError;
+    const credentialClass = backing.credentialClass === record.credentialClass
+      ? record.credentialClass ?? "unknown" : "unknown";
+    if (!bound) devices?.requireLegacy(subject.id, credentialClass);
+    return {
+      record, subject, backing, credentialClass, device: bound?.device,
+      prefix: bound ? token.slice(0, 18) : `${unifiedClientKeyTokenPrefix}${record.prefix}`,
+      expiresAt: bound ? new Date(bound.device.expiresAt) : record.expiresAt
+    } as const;
+  } catch (error) {
+    return toGatewayError(error);
   }
-
-  const tokenError = verifyUnifiedClientKeyToken(token, record, options.now?.() ?? new Date());
-  if (tokenError) {
-    return tokenError;
-  }
-
-  const subject = options.subjectStore.getSubject(record.subjectId);
-  if (!subject) {
-    return invalidUnifiedKeyError();
-  }
-  if (subject.state !== "active") {
-    return accountDisabledError();
-  }
-
-  return { record, subject };
 }
 
 export function recordUnifiedKeyResolveAudit(

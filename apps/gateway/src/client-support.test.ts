@@ -57,7 +57,7 @@ describe("desktop support contract", () => {
       expect(parseSupportReport({ ...report(), ...extra })).toBeNull();
   });
   it.each([
-    { error_code: "cgu_live_privatecredential" }, { request_id: "req-18655194255" },
+    { error_code: "cgu_live_privatecredential" }, { error_code: "cgd_m_privatecredential" }, { request_id: "req-18655194255" },
     { error_code: "failed C:\\private\\file" }, { transport: { error_codes: ["raw error text"] } },
     { transport: { duration_ms: -1 } }, { transport: {} }, { occurred_at: "2026-02-30T01:00:00Z" },
     { app_version: "2.0.0\nprivate" }

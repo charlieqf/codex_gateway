@@ -23,6 +23,7 @@ import {
   verifyAccessCredentialToken,
   verifyUnifiedClientKeyToken,
   type CredentialAuthStore,
+  type DeviceCandidate,
   type EnrollExistingPhoneAuthIdentityInput,
   type IdentityAuditFacts,
   type PhoneAuthIdentity,
@@ -52,6 +53,7 @@ export const phoneAuthGatewayOrigin =
   "https://goldencode.instmarket.com.au:1443";
 
 export interface PhoneAuthServiceOptions {
+  devicePilot?: { subjects: ReadonlySet<string>; grantTtlMs: number; publicKey: KeyObject };
   deviceObservation?: { subjects: ReadonlySet<string>; grantTtlMs: number };
   mode: PhoneAuthMode;
   store: PhoneAuthStore;
@@ -74,7 +76,7 @@ export interface PhoneAuthServiceOptions {
 }
 
 export interface PhoneAuthLoginInput {
-  observation?: { intent: "login" | "resume"; operationId: string; secret: string };
+  observation?: { intent: "login" | "resume"; operationId: string; secret: string; proof?: string };
   phone: string;
   deviceId: string;
   requestId: string;
@@ -155,12 +157,39 @@ const defaultAccessTtlSeconds = 900;
 const defaultRefreshIdleDays = 30;
 const defaultSessionAbsoluteDays = 180;
 
+function deviceGrantTtlMs(env: NodeJS.ProcessEnv) {
+  const seconds = positiveInteger(Number(env.GATEWAY_DEVICE_GRANT_TTL_SECONDS), "GATEWAY_DEVICE_GRANT_TTL_SECONDS");
+  if (!Number.isFinite(new Date(Date.now() + seconds * 1000).getTime())) throw new Error("Invalid grant TTL.");
+  return seconds * 1000;
+}
+
 function observationOptions(env: NodeJS.ProcessEnv) {
   const subjects = new Set(env.GATEWAY_DEVICE_OBSERVATION_SUBJECTS?.split(",").map(s => s.trim()).filter(Boolean));
   if (!subjects.size) return undefined;
-  const seconds = positiveInteger(Number(env.GATEWAY_DEVICE_GRANT_TTL_SECONDS), "GATEWAY_DEVICE_GRANT_TTL_SECONDS");
-  if (!Number.isFinite(new Date(Date.now() + seconds * 1000).getTime())) throw new Error("Invalid grant TTL.");
-  return { subjects, grantTtlMs: seconds * 1000 };
+  return { subjects, grantTtlMs: deviceGrantTtlMs(env) };
+}
+
+function pilotOptions(env: NodeJS.ProcessEnv): PhoneAuthServiceOptions["devicePilot"] {
+  const subjects = new Set(env.GATEWAY_DEVICE_PILOT_SUBJECTS?.split(",").map(s => s.trim()).filter(Boolean));
+  if (!subjects.size && !env.GATEWAY_DEVICE_SMS_PUBLIC_KEY) return;
+  const key = env.GATEWAY_DEVICE_SMS_PUBLIC_KEY?.replaceAll("\\n", "\n");
+  if (!key || !env.GATEWAY_DEVICE_INTERNAL_TOKEN?.trim()) throw new Error("Device pilot requires SMS verification and MedEvidence integration.");
+  const publicKey = createPublicKey(key);
+  if (publicKey.asymmetricKeyType !== "ed25519") throw new Error("Device SMS proof requires an Ed25519 public key.");
+  return { subjects, grantTtlMs: deviceGrantTtlMs(env), publicKey };
+}
+
+// The SMS issuer signs a single installation and operation, never a reusable account login token.
+function verifiedUntil(input: PhoneAuthLoginInput, key: KeyObject, now: Date) {
+  const device = input.observation;
+  if (device?.intent !== "login" || !device.proof) return;
+  const match = /^(\d{10})\.([A-Za-z0-9_-]{86})$/.exec(device.proof);
+  if (!match) return;
+  const timestamp = Number(match[1]) * 1000;
+  if (timestamp > now.getTime() + 30_000 || timestamp + 300_000 <= now.getTime()) return;
+  const statement = JSON.stringify(["medevidence-device-v1", input.phone, input.deviceId,
+    device.operationId, deviceProof(device.secret), match[1]]);
+  if (verify(null, Buffer.from(statement), key, Buffer.from(match[2]!, "base64url"))) return timestamp + 300_000;
 }
 
 function deviceProof(secret: string) {
@@ -179,6 +208,7 @@ export function resolvePhoneAuthServiceOptions(
     ...dependencies,
     mode,
     deviceObservation: observationOptions(env),
+    devicePilot: pilotOptions(env),
     publicGatewayBaseUrl: phoneAuthGatewayOrigin,
     issuer:
       env.GATEWAY_PHONE_AUTH_ISSUER?.trim() ||
@@ -243,11 +273,13 @@ export class PhoneAuthService {
   private readonly unifiedKeyRecoverySecret: string | null;
   private readonly apiKeyEncryptionSecret: string | null;
   private readonly sessionAbsoluteSeconds: number;
+  private readonly pilot: PhoneAuthServiceOptions["devicePilot"];
   private readonly observation: PhoneAuthServiceOptions["deviceObservation"];
   private readonly now: () => Date;
 
   constructor(options: PhoneAuthServiceOptions) {
     this.mode = options.mode;
+    this.pilot = options.devicePilot;
     this.observation = options.deviceObservation;
     this.store = options.store;
     this.credentialStore = options.credentialStore;
@@ -443,7 +475,22 @@ export class PhoneAuthService {
     });
   }
 
-  login(input: PhoneAuthLoginInput): PhoneAuthResult<PhoneAuthTokenResponse> {
+  async desktopLogin(input: PhoneAuthLoginInput, upstream?: import("../upstream-v2-client.js").UpstreamV2Client | null) {
+    const now = this.now();
+    if (!this.pilot || !verifiedUntil(input, this.pilot.publicKey, now)) return this.login(input);
+    this.assertLoginEnabled();
+    const identity = this.store.getPhoneAuthIdentityByPhoneHash(this.phoneHash(input.phone));
+    if (!identity || identity.state !== "active" || !this.pilot.subjects.has(identity.subjectId)) return this.login(input);
+    const candidate = this.store.getDeviceCandidate(identity.subjectId, now);
+    if (!candidate) return this.login(input);
+    // Do not hold a SQLite write transaction across the MedEvidence readiness check.
+    if (!upstream?.prepareDeviceCheck) throw phoneAuthUnavailable();
+    try { await upstream.prepareDeviceCheck(candidate); }
+    catch { throw phoneAuthUnavailable(); }
+    return this.login(input, candidate);
+  }
+
+  login(input: PhoneAuthLoginInput, prepared?: DeviceCandidate): PhoneAuthResult<PhoneAuthTokenResponse> {
     this.assertLoginEnabled();
     const now = this.now();
     const phoneHash = this.phoneHash(input.phone);
@@ -483,6 +530,12 @@ export class PhoneAuthService {
     };
     const created = this.store.createPhoneAuthSession({
       observation,
+      pilot: this.pilot && {
+        prepared,
+        selected: this.pilot.subjects.has(identity.subjectId),
+        grantTtlMs: this.pilot.grantTtlMs,
+        verifiedUntil: verifiedUntil(input, this.pilot.publicKey, now)
+      },
       session,
       refreshToken: {
         id: `phrt_${randomUUID().replaceAll("-", "")}`,
@@ -587,8 +640,8 @@ export class PhoneAuthService {
     if (!status) throw accessTokenInvalid();
     const { active, rolling, limits } = status.usage;
     return {
-      mode: "observe", expires_at: new Date(status.expiresAt).toISOString(), active, rolling,
-      simulation: limits && { max_active: limits.maxActive, max_rolling: limits.maxRolling,
+      mode: status.enforced ? "enforce" : "observe", expires_at: new Date(status.expiresAt).toISOString(), active, rolling,
+      [status.enforced ? "limits" : "simulation"]: limits && { max_active: limits.maxActive, max_rolling: limits.maxRolling,
         over_active: active > limits.maxActive, over_rolling: rolling > limits.maxRolling }
     };
   }
@@ -602,8 +655,9 @@ export class PhoneAuthService {
   bootstrap(token: string) {
     const context = this.authenticateAccessToken(token);
     const account = this.requireReadyAccountForSession(context.session, this.now());
+    const resolver = this.store.issuePhoneDeviceResolver(context.session.id, account.unifiedKey.id, this.now());
     let unifiedKey: string;
-    try { unifiedKey = this.recoverUnifiedKey(account.unifiedKey); }
+    try { unifiedKey = resolver?.key ?? this.recoverUnifiedKey(account.unifiedKey); }
     catch (error) { throw identityError(error, { subjectId: context.subjectId, sessionId: context.session.id,
       resolvedPhone: account.phone, stage: "credential_recovery" }); }
     return phoneResult({
@@ -611,8 +665,8 @@ export class PhoneAuthService {
       subject: { id: context.subjectId, state: "active" as const },
       unified_key: {
         key: unifiedKey,
-        key_prefix: `${unifiedClientKeyTokenPrefix}${account.unifiedKey.prefix}`,
-        expires_at: account.unifiedKey.expiresAt.toISOString()
+        key_prefix: resolver ? resolver.key.slice(0, 18) : `${unifiedClientKeyTokenPrefix}${account.unifiedKey.prefix}`,
+        expires_at: resolver ? new Date(resolver.expiresAt).toISOString() : account.unifiedKey.expiresAt.toISOString()
       },
       resolver_url: `${this.publicGatewayBaseUrl}/gateway/unified-keys/resolve`,
       account_url: `${this.publicGatewayBaseUrl}/gateway/account/v1/current`

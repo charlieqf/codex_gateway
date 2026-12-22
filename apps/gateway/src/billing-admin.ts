@@ -112,6 +112,7 @@ export interface BillingAdminRouteOptions {
   credentialStore?: AccessCredentialStore;
   adminAuditStore?: AdminAuditStore;
   credentialRateLimiter?: RequestRateLimiter;
+  desktopRateKey?: (subject: string) => string | undefined;
   tokenBudgetLimiter?: TokenBudgetLimiter;
   rateLimiter?: RequestRateLimiter;
   ratePolicy?: RateLimitPolicy;
@@ -575,6 +576,8 @@ export function registerBillingAdminRoutes(
         });
         const gatewayRecord = {
           ...gatewayCredential.record,
+          ...(activeGatewayCredential.credentialClass === "desktop" && options.desktopRateKey?.(parsed.subjectId)
+            ? { rate: activeGatewayCredential.rate } : {}),
           // Rotation preserves the already-stored authorization snapshot. It
           // must not depend on the current process registry, which may no
           // longer advertise a previously authorized model.
@@ -2563,7 +2566,7 @@ function resetRequestQuota(
       credential_prefix: credential.prefix,
       reset: publicRateLimitResetResult(
         options.credentialRateLimiter!.reset!({
-          key: credential.id,
+          key: credential.credentialClass === "desktop" ? options.desktopRateKey?.(credential.subjectId) ?? credential.id : credential.id,
           windows
         })
       )

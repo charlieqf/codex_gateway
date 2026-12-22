@@ -499,6 +499,7 @@ export class ResearchSqliteStore implements ResearchStore, ResearchWorkerStore {
       if (!run) {
         throw new Error("Research run was not readable after creation.");
       }
+      input.admitModel?.();
       return { outcome: "created", run, receipt };
     });
   }

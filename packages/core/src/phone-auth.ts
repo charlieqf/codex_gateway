@@ -81,10 +81,19 @@ export interface PreparePhoneAuthIdentityInput {
 export type EnrollExistingPhoneAuthIdentityInput = Pick<PreparePhoneAuthIdentityInput,
   "phoneHash" | "phoneCiphertext" | "subjectId" | "unifiedKeyId" | "requestId" | "now">;
 
+export interface DeviceCandidate {
+  subjectId: string;
+  keyId: string;
+  principalId: string;
+  apiKeyId: string;
+  keyPrefix: string;
+}
+
 export interface CreatePhoneAuthSessionInput {
   session: PhoneAuthSession;
   refreshToken: PhoneAuthRefreshTokenRecord;
   requestId: string;
+  pilot?: { selected: boolean; grantTtlMs: number; verifiedUntil?: number; prepared?: DeviceCandidate };
   observation?: {
     intent: "login" | "resume";
     operationId: string;
@@ -96,6 +105,7 @@ export interface CreatePhoneAuthSessionInput {
 }
 
 export interface PhoneDeviceStatus {
+  enforced?: boolean;
   expiresAt: number;
   usage: DeviceUsage;
   tier: "paid" | "free" | "internal" | "unclassified";
@@ -125,6 +135,8 @@ export interface PhoneAuthStore {
   getPhoneAuthIdentityBySubjectId(subjectId: string): PhoneAuthIdentity | null;
   getPhoneAuthUnifiedKey(unifiedKeyId: string): UnifiedClientKeyRecord | null;
   createPhoneAuthSession(input: CreatePhoneAuthSessionInput): PhoneAuthSession & { deviceObserved?: true };
+  getDeviceCandidate(subjectId: string, now: Date): DeviceCandidate | null;
+  issuePhoneDeviceResolver(sessionId: string, keyId: string, now: Date): { key: string; expiresAt: number } | null;
   getPhoneDeviceStatus(sessionId: string, now: Date): PhoneDeviceStatus | null;
   logoutPhoneDevice(sessionId: string, proofBinding: string, requestId: string, clock: () => Date): boolean;
   getPhoneAuthSession(id: string): PhoneAuthSession | null;

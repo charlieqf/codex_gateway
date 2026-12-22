@@ -149,6 +149,7 @@ export interface ResearchArtifactRecord {
 }
 
 export interface CreateResearchRunInput {
+  admitModel?: () => void;
   subjectId: string;
   credentialId: string | null;
   requestId: string;

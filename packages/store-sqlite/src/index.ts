@@ -1,5 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 export { SqliteDeviceAuthorizations, type DeviceBinding, type DeviceRegistration, type DeviceRegistrationResult } from "./device-authorization.js";
+import { deviceCandidate, SqliteDeviceAccess } from "./device-access.js";
+export { SqliteDeviceAccess, type DeviceAccess } from "./device-access.js";
 export { deviceObservationReport } from "./device-observation.js";
 export { SqliteModelCalls, modelCallMaxResponseBytes, type ModelCallResponse } from "./model-calls.js";
 export { releaseExternalSubjectRegistration, type RegistrationReleaseInput } from "./registration-release.js";
@@ -106,6 +108,7 @@ export type { SqliteStoreLogger, SqliteStoreOptions, UpdateSubjectInput } from "
 
 export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditStore {
   readonly kind = "sqlite";
+  readonly deviceAccess: SqliteDeviceAccess;
   readonly path: string;
   private readonly db: DatabaseSync;
   private readonly logger?: SqliteStoreLogger;
@@ -115,6 +118,7 @@ export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditSto
     this.logger = options.logger;
     this.db = openConfiguredSqliteDatabase(options.path);
     migrateGatewaySchema(this.db, this.logger);
+    this.deviceAccess = new SqliteDeviceAccess(this.db);
     tightenSqliteFilePermissions(this.path);
   }
 
@@ -251,6 +255,14 @@ export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditSto
 
   createPhoneAuthSession(input: CreatePhoneAuthSessionInput) {
     return phoneAuthStore.createSession(this.db, input);
+  }
+
+  getDeviceCandidate(subjectId: string, now: Date) {
+    return deviceCandidate(this.db, subjectId, now);
+  }
+
+  issuePhoneDeviceResolver(sessionId: string, keyId: string, now: Date) {
+    return this.deviceAccess.resolver(sessionId, keyId, now);
   }
 
   getPhoneDeviceStatus(sessionId: string, now: Date) {

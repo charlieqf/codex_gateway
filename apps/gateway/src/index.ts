@@ -8,17 +8,16 @@ import { createVisionUploadLimits } from "./services/vision-upload-policy.js";
 import { pathToFileURL } from "node:url";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import {
-  checkAccessCredentialState,
   credentialAllowsPublicModel,
   isGoldenCodeCloudModel,
   decryptSecret,
   formatAccessCredentialPublicPrefix,
   GatewayError,
+  toGatewayError,
   publicFeaturePolicy,
   mergeEntitlementTokenPolicy,
   type PlanEntitlementStore,
   type StreamEvent,
-  unifiedClientKeyTokenPrefix,
   verifyAccessCredentialToken
 } from "@codex-gateway/core";
 import { cleanupStaleCodexRuntimeStateDirs } from "@codex-gateway/provider-codex";
@@ -125,6 +124,7 @@ import {
   type OpenAIChatToolCall,
   type OpenAIChatUsage
 } from "./openai-compat.js";
+import { DesktopDevices } from "./services/device-access.js";
 import { InMemoryRequestRateLimiter } from "./services/rate-limiter.js";
 import {
   createResponsesFailedEvent,
@@ -428,6 +428,7 @@ export function buildGateway(options: GatewayOptions = {}) {
   );
   const subject = options.subject ?? defaultSubject();
   const sessions = options.sessionStore ?? createDefaultSessionStore(app.log);
+  const devices = sessions instanceof SqliteGatewayStore ? new DesktopDevices(sessions, clock) : undefined;
   const upstreamPool = resolveUpstreamAccountPool(options, process.env, sessions, app.log);
   const upstreamRouter = new UpstreamAccountRouter(upstreamPool.runtimes, {
     softAffinity: upstreamPool.softAffinity,
@@ -847,6 +848,8 @@ export function buildGateway(options: GatewayOptions = {}) {
     }
     app.addHook("onRequest", async (request, reply) =>
       credentialAuthHook(request, reply, {
+        devices,
+        desktopVersionGate,
         store: credentialStore,
         unifiedClientKeyStore,
         planEntitlementStore,
@@ -951,7 +954,10 @@ export function buildGateway(options: GatewayOptions = {}) {
     request.gatewayClientDisconnect?.cleanup();
   });
 
+  const deviceInternalToken = process.env.GATEWAY_DEVICE_INTERNAL_TOKEN?.trim();
+  if (deviceInternalToken) devices?.registerMedEvidence(app, deviceInternalToken);
   registerPhoneAuthRoutes(app, {
+    upstream: upstreamV2Client,
     service: phoneAuthService,
     versionGate: desktopVersionGate,
     loginRateLimiter: phoneAuthLoginRateLimiter,
@@ -1293,7 +1299,7 @@ export function buildGateway(options: GatewayOptions = {}) {
         label: subject.label
       },
       credential: {
-        prefix: formatAccessCredentialPublicPrefix(credential.prefix),
+        prefix: request.gatewayContext?.devicePrefix ?? formatAccessCredentialPublicPrefix(credential.prefix),
         scope,
         expires_at: credential.expiresAt?.toISOString() ?? null,
         rate: publicRatePolicy(credential.rate)
@@ -1366,7 +1372,7 @@ export function buildGateway(options: GatewayOptions = {}) {
           label: subject.label
         },
         credential: {
-          prefix: formatAccessCredentialPublicPrefix(credential.prefix),
+          prefix: request.gatewayContext?.devicePrefix ?? formatAccessCredentialPublicPrefix(credential.prefix),
           scope,
           expires_at: credential.expiresAt?.toISOString() ?? null,
           rate: publicRatePolicy(credential.rate),
@@ -1435,14 +1441,16 @@ export function buildGateway(options: GatewayOptions = {}) {
         return sendGatewayErrorResponse(request, reply, parsed);
       }
 
-      const context = authenticateClientSubscriptionPauseBearer(request, {
+      const pauseAuth = () => authenticateClientSubscriptionPauseBearer(request, {
         credentialStore,
         unifiedClientKeyStore,
         provider,
         upstreamAccount,
         now: clock
       });
+      const context = devices?.authenticate(request, provider, upstreamAccount, pauseAuth) ?? pauseAuth();
       if (context instanceof GatewayError) {
+        if (context.code === "client_upgrade_required") return sendDesktopVersionGateError(request, reply, desktopVersionGate, context);
         return sendGatewayErrorResponse(request, reply, context);
       }
       request.gatewayContext = context;
@@ -1537,41 +1545,15 @@ export function buildGateway(options: GatewayOptions = {}) {
         );
       }
 
-      const result = authenticateUnifiedClientKeyBearer(request, {
-        store: unifiedClientKeyStore,
-        subjectStore: credentialStore,
-        now: clock
+      const resolveBearer = () => authenticateUnifiedClientKeyBearer(request, {
+        store: unifiedClientKeyStore, credentialStore, devices, now: clock
       });
-      if (result instanceof GatewayError) {
-        return sendPhoneAuthError(request, reply, result);
-      }
-
-      const backingCredential = credentialStore.getAccessCredentialByPrefix(
-        result.record.codexCredentialPrefix
-      );
-      if (
-        !backingCredential ||
-        backingCredential.id !== result.record.codexCredentialId ||
-        backingCredential.subjectId !== result.record.subjectId
-      ) {
-        return sendPhoneAuthError(request, reply, invalidUnifiedKeyError());
-      }
-      const now = clock();
-      const backingCredentialStateError = checkAccessCredentialState(
-        backingCredential,
-        now
-      );
-      if (backingCredentialStateError) {
-        return sendPhoneAuthError(
-          request,
-          reply,
-          backingCredentialStateError
-        );
-      }
-      const credentialClass =
-        backingCredential.credentialClass === result.record.credentialClass
-          ? result.record.credentialClass ?? "unknown"
-          : "unknown";
+      const sendResolveError = (error: GatewayError) => error.code === "client_upgrade_required"
+        ? sendDesktopVersionGateError(request, reply, desktopVersionGate, error)
+        : sendPhoneAuthError(request, reply, error);
+      const result = resolveBearer();
+      if (result instanceof GatewayError) return sendResolveError(result);
+      const { backing: backingCredential, credentialClass } = result;
       const gateError = desktopVersionGateError(
         request,
         desktopVersionGate,
@@ -1646,58 +1628,52 @@ export function buildGateway(options: GatewayOptions = {}) {
         );
       }
 
-      let codexApiKey: string;
-      let medevidenceApiKey: string;
-      try {
-        codexApiKey = decryptSecret(result.record.codexKeyCiphertext, encryptionSecret);
-        medevidenceApiKey = decryptSecret(
-          result.record.medevidenceKeyCiphertext,
-          encryptionSecret
-        );
-      } catch (err) {
-        request.log.error(
-          {
-            error: err instanceof Error ? err.message : String(err),
-            unified_key_prefix: result.record.prefix
-          },
-          "Failed to decrypt unified client key payload."
-        );
-        return sendPhoneAuthError(
-          request,
-          reply,
-          new GatewayError({
-            code: "service_unavailable",
-            message: "Unified key resolver payload is unavailable.",
-            httpStatus: 503
-          })
-        );
-      }
-      const backingCredentialError = verifyAccessCredentialToken(
-        codexApiKey,
-        backingCredential,
-        now
-      );
-      if (backingCredentialError) {
-        return sendPhoneAuthError(request, reply, backingCredentialError);
-      }
-
       const receivedClientVersion = request.headers[desktopVersionHeader];
-      const clientVersion =
-        typeof receivedClientVersion === "string"
-          ? receivedClientVersion
-          : null;
       const selectedMedevidenceBaseUrl = selectMedevidenceOrigin(
         medevidenceBaseUrl,
-        clientVersion,
+        typeof receivedClientVersion === "string" ? receivedClientVersion : null,
         medevidenceOriginPolicy,
         routeMissingMedevidenceMetadata
       );
 
+      let codexApiKey: string;
+      let runtimeKeys: { gateway: string; medevidence: string };
+      try {
+        codexApiKey = decryptSecret(result.record.codexKeyCiphertext, encryptionSecret);
+        const keyError = verifyAccessCredentialToken(codexApiKey, backingCredential, clock());
+        if (keyError) return sendResolveError(keyError);
+        if (result.device) {
+          if (!devices || !isApprovedMedevidenceOrigin(selectedMedevidenceBaseUrl)) {
+            return sendResolveError(invalidUnifiedKeyError());
+          }
+          runtimeKeys = devices.resolve(result.device);
+        } else {
+          runtimeKeys = {
+            gateway: codexApiKey,
+            medevidence: decryptSecret(result.record.medevidenceKeyCiphertext, encryptionSecret)
+          };
+        }
+      } catch (err) {
+        if (err instanceof GatewayError) return sendResolveError(err);
+        request.log.error(
+          { unified_key_prefix: result.record.prefix },
+          "Failed to prepare runtime credentials."
+        );
+        return sendResolveError(new GatewayError({
+          code: "service_unavailable",
+          message: "Unified key resolver payload is unavailable.",
+          httpStatus: 503
+        }));
+      }
+
       if (isApprovedMedevidenceOrigin(selectedMedevidenceBaseUrl)) {
         const validation = await medevidenceRuntimeKeyValidator(
           selectedMedevidenceBaseUrl,
-          medevidenceApiKey
+          runtimeKeys.medevidence
         );
+        // Validation performs I/O. Prefer the current grant state to a stale upstream result.
+        const refreshed = resolveBearer();
+        if (refreshed instanceof GatewayError) return sendResolveError(refreshed);
         if (validation.outcome === "rejected") {
           request.log.warn({
             unified_key_id: result.record.id,
@@ -1705,6 +1681,11 @@ export function buildGateway(options: GatewayOptions = {}) {
             error_code: validation.error.code
           }, "MedEvidence runtime credential validation failed.");
           return sendPhoneAuthError(request, reply, validation.error);
+        }
+        if (validation.outcome === "unverified" && result.device) {
+          return sendPhoneAuthError(request, reply, new GatewayError({
+            code: "service_unavailable", httpStatus: 503, message: "Device validation unavailable."
+          }));
         }
         if (validation.outcome === "unverified") {
           // Only an explicit refusal blocks resolve: a MedEvidence outage must not
@@ -1717,22 +1698,11 @@ export function buildGateway(options: GatewayOptions = {}) {
           }, "MedEvidence runtime credential validation unavailable; resolving without it.");
         }
 
-        // Validation performs I/O: honor revocations/expiry during that wait.
-        const refreshed = authenticateUnifiedClientKeyBearer(request, {
-          store: unifiedClientKeyStore, subjectStore: credentialStore, now: clock
-        });
-        if (refreshed instanceof GatewayError) {
-          return sendPhoneAuthError(request, reply, refreshed);
-        }
-        const refreshedBacking = credentialStore.getAccessCredentialByPrefix(
-          result.record.codexCredentialPrefix
-        );
-        if (!refreshedBacking || refreshedBacking.id !== backingCredential.id ||
-            refreshedBacking.subjectId !== result.subject.id ||
+        if (refreshed.backing.id !== backingCredential.id ||
             refreshed.record.medevidenceKeyCiphertext !== result.record.medevidenceKeyCiphertext) {
           return sendPhoneAuthError(request, reply, invalidUnifiedKeyError());
         }
-        const refreshedError = verifyAccessCredentialToken(codexApiKey, refreshedBacking, clock());
+        const refreshedError = verifyAccessCredentialToken(codexApiKey, refreshed.backing, clock());
         if (refreshedError) {
           return sendPhoneAuthError(request, reply, refreshedError);
         }
@@ -1743,9 +1713,9 @@ export function buildGateway(options: GatewayOptions = {}) {
       return {
         valid: true,
         unified_key: {
-          prefix: `${unifiedClientKeyTokenPrefix}${result.record.prefix}`,
+          prefix: result.prefix,
           label: result.record.label,
-          expires_at: result.record.expiresAt.toISOString()
+          expires_at: result.expiresAt.toISOString()
         },
         subject: {
           id: result.subject.id,
@@ -1756,13 +1726,13 @@ export function buildGateway(options: GatewayOptions = {}) {
           credential_validation_url: publicGatewayBaseUrl
             ? `${publicGatewayBaseUrl}/gateway/credentials/current`
             : null,
-          key_prefix: formatAccessCredentialPublicPrefix(result.record.codexCredentialPrefix),
-          api_key: codexApiKey
+          key_prefix: result.device ? runtimeKeys.gateway.slice(0, 18) : formatAccessCredentialPublicPrefix(result.record.codexCredentialPrefix),
+          api_key: runtimeKeys.gateway
         },
         medevidence: {
           base_url: selectedMedevidenceBaseUrl,
-          key_prefix: result.record.medevidenceKeyPrefix,
-          api_key: medevidenceApiKey
+          key_prefix: result.device ? runtimeKeys.medevidence.slice(0, 18) : result.record.medevidenceKeyPrefix,
+          api_key: runtimeKeys.medevidence
         }
       };
     }
@@ -1952,6 +1922,7 @@ export function buildGateway(options: GatewayOptions = {}) {
     credentialStore,
     adminAuditStore,
     credentialRateLimiter: rateLimiter,
+    desktopRateKey: sessions instanceof SqliteGatewayStore ? id => sessions.deviceAccess.rateKey(id) : undefined,
     tokenBudgetLimiter,
     rateLimiter: billingAdminRateLimiter,
     ratePolicy: billingAdminRatePolicy,
@@ -2308,6 +2279,10 @@ export function buildGateway(options: GatewayOptions = {}) {
       );
       if (authorizedModel instanceof GatewayError) {
         return sendImageError(request, reply, authorizedModel);
+      }
+      if (accountPoolImageBindingDeclared || imageGenerationProvider) {
+        try { getGatewayContext(request).admitModel?.(); }
+        catch (err) { return sendImageError(request, reply, toGatewayError(err)); }
       }
       if (accountPoolImageBindingDeclared) {
         return generateImageWithAccountPool(request, reply, upstreamRouter, {

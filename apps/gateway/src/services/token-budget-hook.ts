@@ -50,7 +50,7 @@ export async function beginTokenBudget(
     now?: () => Date;
   } = {}
 ): Promise<GatewayError | null> {
-  const { subject, upstreamAccount, scope, credential } = getGatewayContext(request);
+  const { subject, upstreamAccount, scope, credential, admitModel, grantId } = getGatewayContext(request);
   if (!credential.id) {
     return null;
   }
@@ -98,12 +98,15 @@ export async function beginTokenBudget(
   }
 
   if (!limiter) {
+    try { admitModel?.(); }
+    catch (error) { if (error instanceof GatewayError) return error; throw error; }
     return null;
   }
 
   if (!tokenPolicy) {
     try {
       const softWrite = await limiter.beginSoftWrite({
+        admitModel,
         requestId: request.id,
         credentialId: credential.id,
         subjectId: subject.id,
@@ -122,6 +125,8 @@ export async function beginTokenBudget(
       markTokenReservation(request, softWrite.reservationId, "soft_write");
       request.gatewayTokenReservationRelease = limiter.holdReservation?.(softWrite.reservationId);
     } catch (err) {
+      if (err instanceof GatewayError) return err;
+      if (grantId) return new GatewayError({ code: "service_unavailable", httpStatus: 503, message: "Model admission failed." });
       request.log.warn(
         {
           request_id: request.id,
@@ -136,6 +141,7 @@ export async function beginTokenBudget(
 
   try {
     const result = await limiter.acquire({
+      admitModel,
       requestId: request.id,
       credentialId: credential.id,
       subjectId: subject.id,
@@ -161,6 +167,7 @@ export async function beginTokenBudget(
     request.gatewayTokenReservationRelease = limiter.holdReservation?.(result.reservationId);
     return null;
   } catch (err) {
+    if (err instanceof GatewayError) return err;
     request.log.error(
       {
         request_id: request.id,

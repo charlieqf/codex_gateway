@@ -174,6 +174,7 @@ describe("SQLite device grants", () => {
     policy.limits = free;
     devices.reconcilePolicy("s");
     time.now += 10;
+    devices.reconcilePolicy("s");
     expect(devices.preview("s", "A").status).toBe("direct");
     expect(devices.preview("s", "B").status).toBe("rolling_limit");
     policy.limits = paid;

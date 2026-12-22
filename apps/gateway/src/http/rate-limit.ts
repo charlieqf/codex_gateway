@@ -35,7 +35,7 @@ export async function rateLimitHook(
   } else {
     const credential = context?.credential;
     if (!credential?.id || !credential.rate) return;
-    selected = { limiter, key: credential.id, scope: "credential" as const, policy: credential.rate };
+    selected = { limiter, key: context?.rateKey ?? credential.id, scope: "credential" as const, policy: credential.rate };
   }
 
   const { limiter: selectedLimiter, ...input } = selected;

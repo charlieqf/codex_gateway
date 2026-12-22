@@ -18,6 +18,7 @@ import type { RequestRateLimiter } from "./services/rate-limiter.js";
 import type { PhoneAuthLoginInput, PhoneAuthService } from "./services/phone-auth-service.js";
 
 export interface PhoneAuthRouteOptions {
+  upstream?: import("./upstream-v2-client.js").UpstreamV2Client | null;
   service: PhoneAuthService | null;
   versionGate: DesktopVersionGate;
   loginRateLimiter: RequestRateLimiter;
@@ -83,13 +84,13 @@ export function registerPhoneAuthRoutes(
         return sendPhoneAuthError(request, reply, permits);
       }
       try {
-        const result = service.login({
-          ...body,
-          requestId: request.id
-        });
+        const result = await service.desktopLogin({ ...body, requestId: request.id }, options.upstream);
         markIdentityFacts(request, result.identity);
         return result.response;
       } catch (error) {
+        if (error instanceof GatewayError && error.code === "client_upgrade_required") {
+          return sendDesktopVersionGateError(request, reply, options.versionGate, error);
+        }
         return sendPhoneAuthFailure(request, reply, error);
       } finally {
         permits.release();
@@ -331,12 +332,15 @@ function parseLoginBody(value: unknown): LoginBody | GatewayError {
   const body: LoginBody = { phone: value.phone, deviceId: value.device_id };
   if ("device_observation" in value) {
     const device = value.device_observation;
-    if (!hasExactKeys(device, ["intent", "operation_id", "secret"]) ||
+    const fields = ["intent", "operation_id", "secret"];
+    if ((!hasExactKeys(device, fields) && !hasExactKeys(device, [...fields, "proof"])) ||
+        ("proof" in device && (device.intent !== "login" || typeof device.proof !== "string" || device.proof.length > 128)) ||
         (device.intent !== "login" && device.intent !== "resume") || !validSecret(device.secret) ||
         typeof device.operation_id !== "string" || !/^[a-zA-Z0-9_-]{16,128}$/u.test(device.operation_id)) {
       return invalidRequest();
     }
-    body.observation = { intent: device.intent, operationId: device.operation_id, secret: device.secret };
+    body.observation = { intent: device.intent, operationId: device.operation_id, secret: device.secret,
+      ...(typeof device.proof === "string" && { proof: device.proof }) };
   }
   return body;
 }

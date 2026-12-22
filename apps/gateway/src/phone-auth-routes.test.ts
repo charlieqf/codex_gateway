@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +51,7 @@ const billingAdminToken = "billing-admin-token-phone-auth-test";
 const savedEnvironment = new Map<string, string | undefined>();
 
 for (const name of [
+  "GATEWAY_DEVICE_INTERNAL_TOKEN",
   "GATEWAY_PUBLIC_BASE_URL",
   "GATEWAY_API_KEY_ENCRYPTION_SECRET",
   "GATEWAY_PHONE_AUTH_MODE",
@@ -74,6 +75,165 @@ afterEach(() => {
 });
 
 describe("internal phone auth v1 routes", () => {
+  it("switches only verified paid logins, shares capacity, and revokes both runtimes on local logout", async () => {
+    const holds: Array<() => void> = [];
+    let now = start;
+    let duringValidation: (() => Promise<void>) | undefined;
+    const { app, subjectId, unified, backing, db, post, v1, body, ticket, login, bootstrap, resolve, med, current, subjects } =
+      createDevicePilotFixture({ now: () => now, holds, onValidation: () => duringValidation?.() });
+    try {
+      const legacy = (await post(v1 + "login/start", body("a"))).json();
+      expect((await current(backing.token)).statusCode).toBe(200);
+      subjects.add(subjectId);
+      const first = ticket("a");
+      expect((await login("b", first)).statusCode).toBe(403);
+      expect((await current(backing.token)).statusCode).toBe(200);
+      const a = (await login("a", first)).json();
+      expect(a.device_observed).toBe(true);
+      subjects.clear();
+      expect((await bootstrap(legacy.access_token)).statusCode).toBe(401);
+      expect((await post(v1 + "login/start", body("b"))).statusCode).toBe(426);
+      const blocked = await current(backing.token);
+      expect(blocked.statusCode).toBe(426);
+      expect(blocked.json().error).toMatchObject({ minimum_version: clientVersion, download_url: "https://updates.example/medevidence.exe" });
+      expect((await post(v1 + "token/refresh", { ...body("a"), phone: undefined, refresh_token: legacy.refresh_token })).statusCode).toBe(401);
+      expect((await current(unified.token)).statusCode).toBe(426);
+      expect((await resolve(unified.token)).statusCode).toBe(426);
+      expect((await post("billing/v1/subscription/pause", {}, backing.token)).statusCode).toBe(426);
+      expect((await med({ principal_id: "principal" })).statusCode).toBe(403);
+      expect((await med({ principal_id: "other" })).statusCode).toBe(200);
+      const b = (await login("b")).json();
+      expect((await login("c")).json().error.code).toBe("device_active_limit");
+      const ar = (await bootstrap(a.access_token)).json().unified_key.key;
+      const br = (await bootstrap(b.access_token)).json().unified_key.key;
+      const ak = (await resolve(ar)).json(), bk = (await resolve(br)).json();
+      const ag = ak.codex_gateway.api_key, bg = bk.codex_gateway.api_key, bm = bk.medevidence.api_key;
+      expect((await current(ag)).json().credential.rate.concurrentRequests).toBe(4);
+      expect((await current(ar)).statusCode).toBe(409);
+      expect((await current(bm)).statusCode).toBe(409);
+      expect((await resolve(bg)).statusCode).toBe(409);
+      expect((await med({ token: bg })).statusCode).toBe(403);
+      expect((await med({ token: bm })).json().principal_id).toBe("principal");
+      const activity = () => db.prepare("SELECT last_activity_at t FROM device_installations WHERE device_id=?").get(body("b").device_id)?.t;
+      now = new Date(+now + 1000);
+      const call = { token: bm, call_id: randomUUID() };
+      expect((await med(call, "admit")).statusCode).toBe(200);
+      const accepted = +now;
+      now = new Date(+now + 1000);
+      expect((await med(call, "admit")).statusCode).toBe(200);
+      expect(activity()).toBe(accepted);
+      const chat = (token: string) => app.inject({ method: "POST", url: "/v1/chat/completions",
+        headers: { authorization: "Bearer " + token }, payload: { model: "medcode", messages: [{ role: "user", content: "hello" }] }
+      }).then(r => r);
+      const running = [ag, ag, ag, bg].map(chat);
+      await vi.waitFor(() => expect(holds).toHaveLength(4));
+      expect(activity()).toBe(+now);
+      now = new Date(+now + 1000);
+      for (const key of [ag,bg]) expect((await chat(key)).json().error.limit_kind).toBe("concurrency");
+      expect(activity()).toBe(+now - 1000);
+      holds.shift()!();
+      await Promise.race(running);
+      running.push(chat(bg));
+      await vi.waitFor(() => expect(holds).toHaveLength(4));
+      duringValidation = async () => {
+        expect((await post(v1 + "device/logout", { secret: "b".repeat(64) }, b.access_token)).statusCode).toBe(204);
+      };
+      expect((await resolve(br)).json().error.code).toBe("device_grant_invalid");
+      holds.splice(0).forEach(done => done());
+      expect((await Promise.all(running)).map(r => r.statusCode)).toEqual([200, 200, 200, 200, 200]);
+      expect((await current(bg)).statusCode).toBe(409);
+      expect((await med(call, "admit")).statusCode).toBe(403);
+      expect((await current(ag)).statusCode).toBe(200);
+      expect((await login("c")).statusCode).toBe(200);
+      expect((await post(v1 + "device/logout", { secret: first.secret }, a.access_token)).statusCode).toBe(204);
+      expect((await login("d")).json().error.code).toBe("device_rolling_limit");
+      expect((await login("a", first)).statusCode).toBe(409);
+    } finally {
+      holds.splice(0).forEach(done => done());
+      await app.close();
+    }
+  });
+
+  it("keeps legacy access until both SMS proof and MedEvidence readiness succeed", async () => {
+    let now = start;
+    const prepare = vi.fn(async () => { throw new Error("MedEvidence offline"); });
+    const f = createDevicePilotFixture({ now: () => now, prepare });
+    try {
+      f.subjects.add(f.subjectId);
+      const expired = f.ticket("a");
+      now = new Date(+start + 300000);
+      expect((await f.login("a", expired)).statusCode).toBe(403);
+      expect(prepare).not.toHaveBeenCalled();
+      expect((await f.login("a")).statusCode).toBe(503);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      const legacy = await f.post(f.v1 + "login/start", f.body("a"));
+      expect(legacy.statusCode).toBe(200);
+      expect((await f.bootstrap(legacy.json().access_token)).json().unified_key.key).toBe(f.unified.token);
+      expect((await f.current(f.backing.token)).statusCode).toBe(200);
+      expect((await f.med({ principal_id: "principal" })).statusCode).toBe(200);
+      expect(f.store.deviceAccess.rateKey(f.subjectId)).toBeUndefined();
+    } finally { await f.app.close(); }
+  });
+
+  it("preserves occupied slots across a billing key rotation and allows bootstrap on the same grant", async () => {
+    const holds: Array<() => void> = [];
+    const f = createDevicePilotFixture({ holds });
+    try {
+      f.subjects.add(f.subjectId);
+      const session = (await f.login("a")).json();
+      const bootstrap = async () => (await f.bootstrap(session.access_token)).json().unified_key.key;
+      const initial = await bootstrap();
+      const keys = (await f.resolve(initial)).json();
+      const chat = (token: string) => f.app.inject({ method: "POST", url: "/v1/chat/completions",
+        headers: { authorization: "Bearer " + token }, payload: { model: "medcode", messages: [{ role: "user", content: "hello" }] }
+      }).then(r => r);
+      const running = Array.from({ length: 4 }, () => chat(keys.codex_gateway.api_key));
+      await vi.waitFor(() => expect(holds).toHaveLength(4));
+      const rotation = await f.app.inject({ method: "POST", url: "/gateway/admin/billing/v1/subjects/" + f.subjectId + "/keys",
+        headers: { authorization: "Bearer " + billingAdminToken, "idempotency-key": randomUUID() },
+        payload: { revoke_previous: true, grace_period_seconds: 0 } });
+      expect(rotation.statusCode).toBe(200);
+      expect((await f.resolve(initial)).statusCode).toBe(401);
+      expect((await f.current(keys.codex_gateway.api_key)).json().error.code).toBe("revoked_credential");
+      expect((await f.med({ token: keys.medevidence.api_key })).statusCode).toBe(403);
+      const next = (await f.resolve(await bootstrap())).json();
+      expect((await f.med({ token: next.medevidence.api_key })).statusCode).toBe(200);
+      expect((await chat(next.codex_gateway.api_key)).statusCode).toBe(429);
+      holds.splice(0).forEach(done => done());
+      expect((await Promise.all(running)).every(r => r.statusCode === 200)).toBe(true);
+    } finally {
+      holds.splice(0).forEach(done => done());
+      await f.app.close();
+    }
+  });
+
+  it("rechecks free limits on both runtimes without losing history or preventing local logout", async () => {
+    const f = createDevicePilotFixture();
+    try {
+      f.subjects.add(f.subjectId);
+      const a = (await f.login("a")).json(), b = (await f.login("b")).json();
+      const keys = (await f.resolve((await f.bootstrap(a.access_token)).json().unified_key.key)).json();
+      const free = "plan_free_once_fixture_v1";
+      f.store.createPlan({ ...f.store.getPlan("plan_paid_monthly_v1")!, id: free, now: start });
+      f.db.prepare("UPDATE entitlements SET plan_id=? WHERE subject_id=?").run(free, f.subjectId);
+      const status = await f.app.inject({ url: "/gateway/auth/v1/device/current",
+        headers: { ...versionHeader, authorization: "Bearer " + a.access_token } });
+      expect(status.json()).toMatchObject({ mode: "enforce", active: 2, rolling: 2,
+        limits: { max_active: 1, max_rolling: 2, over_active: true } });
+      const chat = () => f.app.inject({ method: "POST", url: "/v1/chat/completions",
+        headers: { authorization: "Bearer " + keys.codex_gateway.api_key },
+        payload: { model: "medcode", messages: [{ role: "user", content: "test" }] } });
+      const call = { token: keys.medevidence.api_key, call_id: randomUUID() };
+      const pending = () => f.db.prepare("SELECT COUNT(*) n FROM token_reservations WHERE finalized_at IS NULL").get()?.n;
+      expect((await chat()).json().error.code).toBe("device_active_limit");
+      expect(pending()).toBe(0);
+      expect((await f.med(call, "admit")).statusCode).toBe(403);
+      expect((await f.post(f.v1 + "device/logout", { secret: "b".repeat(64) }, b.access_token)).statusCode).toBe(204);
+      expect((await f.med(call, "admit")).statusCode).toBe(200);
+      expect((await chat()).statusCode).toBe(200);
+    } finally { await f.app.close(); }
+  });
+
   it("observes over-limit installations and only releases the proven local grant", async () => {
     let now = start;
     const { app, service, store, subjectId, unified } = createFixture({
@@ -1448,9 +1608,62 @@ class FakeProvider implements ProviderAdapter {
   }
 }
 
+function createDevicePilotFixture(options: {
+  now?: () => Date;
+  prepare?: () => Promise<void>;
+  onValidation?: () => Promise<void> | undefined;
+  holds?: Array<() => void>;
+} = {}) {
+  const now = options.now ?? (() => start);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const subjects = new Set<string>();
+  const internal = randomUUID();
+  process.env.GATEWAY_DEVICE_INTERNAL_TOKEN = internal;
+  const { app, service, store, subjectId, unified, backing } = createFixture({
+    pilot: { subjects, publicKey, grantTtlMs: 3600000 }, prepare: options.prepare, now, planId: "plan_paid_monthly_v1",
+    phoneRequestsPerMinute: 100, deviceRequestsPerMinute: 100, ipRequestsPerMinute: 100,
+    medevidenceRuntimeKeyValidator: async (_, key) => {
+      expect(key.startsWith("cgd_m_")).toBe(true);
+      await options.onValidation?.();
+      return { outcome: "valid" };
+    },
+    provider: { kind: "fake", health: async () => ({ state: "healthy", checkedAt: now() }),
+      async *message() {
+        if (options.holds) await new Promise<void>(resolve => options.holds!.push(resolve));
+        yield { type: "message_delta", text: "ok" };
+        yield { type: "completed" };
+      } }
+  });
+  const phone = "13800138000";
+  const db = store.database;
+  service.prepareIdentity({ phone, subjectId, unifiedKey: unified.token, requestId: "prepare" });
+  db.prepare(`INSERT INTO upstream_v2_bindings(subject_id,v2_user_id,v2_key_id,state,created_at,updated_at)
+    VALUES (?,'principal','key','active',?,?)`).run(subjectId, now().toISOString(), now().toISOString());
+  const post = (url: string, payload: object, token?: string) => app.inject({
+    method: "POST", url: "/gateway/" + url, payload, headers: { ...versionHeader, ...(token && { authorization: "Bearer " + token }) }
+  });
+  const v1 = "auth/v1/";
+  const body = (name: string) => ({ phone, client: "medevidence-desktop", contract_version: 1, device_id: "desktop-test-device-" + name });
+  const ticket = (name: string) => {
+    const operation_id = randomUUID(), secret = name.repeat(64), stamp = String(Math.floor(+now() / 1000));
+    const statement = JSON.stringify(["medevidence-device-v1", phone, body(name).device_id, operation_id,
+      createHash("sha256").update(secret).digest("hex"), stamp]);
+    return { intent: "login", operation_id, secret, proof: stamp + "." + sign(null, Buffer.from(statement), privateKey).toString("base64url") };
+  };
+  const login = (name: string, device = ticket(name)) => post(v1 + "login/start", { ...body(name), device_observation: device });
+  const bootstrap = (token: string) => post(v1 + "session/bootstrap", {}, token);
+  const resolve = (token: string) => post("unified-keys/resolve", {}, token);
+  const med = (payload: object, action = "validate") => post("internal/devices/" + action, payload, internal);
+  const current = (token: string) => app.inject({ url: "/gateway/credentials/current", headers: { authorization: "Bearer " + token } });
+  return { app, store, subjectId, unified, backing, db, post, v1, body, ticket, login, bootstrap, resolve, med, current, subjects };
+}
+
 function createFixture(
   options: {
     observe?: boolean | "other";
+    prepare?: () => Promise<void>;
+    pilot?: { subjects: Set<string>; publicKey: KeyObject; grantTtlMs: number };
+    provider?: ProviderAdapter;
     subjects?: Set<string>;
     planId?: string;
     now?: () => Date;
@@ -1539,6 +1752,7 @@ function createFixture(
   store.insertUnifiedClientKey(unified.record);
   const { privateKey } = generateKeyPairSync("ed25519");
   const service = new PhoneAuthService({
+    devicePilot: options.pilot,
     deviceObservation: options.observe || options.subjects
       ? { subjects: options.subjects ?? new Set([options.observe === true ? subjectId : "other"]), grantTtlMs: 3600000 } : undefined,
     mode: "transition",
@@ -1571,11 +1785,11 @@ function createFixture(
     authMode: "credential",
     clientEventsStore: options.clientEventsPath ? createSqliteClientEventsStore({ path: options.clientEventsPath }) : undefined,
     adminMessagesToken: options.clientEventsPath ? billingAdminToken : undefined,
-    provider: new FakeProvider(),
+    provider: options.provider ?? new FakeProvider(),
     sessionStore: store,
     phoneAuthService: service,
     medevidenceRuntimeKeyValidator: options.medevidenceRuntimeKeyValidator ?? (async () => ({ outcome: "valid" })),
-    unifiedKeyRecoverySecret: options.billingIdentityCoordination ? recoverySecret : undefined,
+    unifiedKeyRecoverySecret: options.billingIdentityCoordination || options.pilot ? recoverySecret : undefined,
     desktopVersionGate: {
       mode: "auth_only",
       minimumVersion: clientVersion,
@@ -1593,7 +1807,8 @@ function createFixture(
         },
     billingAdminToken,
     billingAdminTokenMode: "env",
-    upstreamV2Client: options.billingIdentityCoordination ? {
+    upstreamV2Client: options.billingIdentityCoordination || options.pilot ? {
+      prepareDeviceCheck: async candidate => { expect(candidate.principalId).toBe("principal"); await options.prepare?.(); },
       createUser: async () => ({ status: "created", user: { id: "v2_new_phone_test" },
         key: { id: "v2_key_new_phone_test", key: "medevidence-new-phone-test-key", keyPrefix: "medevidence-new-phone-test" } }),
       revokeKey: async () => ({ revoked: true, key: { id: "v2_key_new_phone_test" } }),
@@ -1607,7 +1822,7 @@ function createFixture(
     researchAcceptWhenWorkerUnavailable: true,
     imageGenerationProvider: new CompatibilityImageProvider(),
     visionAssetService: new CompatibilityVisionAssetService(),
-    now: () => start,
+    now: options.now ?? (() => start),
     logger: false
   });
   return {

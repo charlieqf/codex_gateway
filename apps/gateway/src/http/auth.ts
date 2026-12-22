@@ -15,6 +15,7 @@ import {
   type UpstreamAccount
 } from "@codex-gateway/core";
 import type { GatewayRequestContext } from "./context.js";
+import { sendDesktopVersionGateError, type DesktopVersionGate } from "../desktop-version-gate.js";
 import { researchErrorPayload } from "./error-response.js";
 import { markGatewayError } from "./observation.js";
 import { openAIErrorPayload } from "../openai-compat.js";
@@ -43,6 +44,8 @@ export async function devAuthHook(
 }
 
 export interface CredentialAuthOptions {
+  desktopVersionGate?: DesktopVersionGate;
+  devices?: import("../services/device-access.js").DesktopDevices;
   store: CredentialAuthStore;
   unifiedClientKeyStore?: UnifiedClientKeyStore;
   planEntitlementStore?: PlanEntitlementStore;
@@ -60,8 +63,13 @@ export async function credentialAuthHook(
     return;
   }
 
-  const result = authenticateCredentialBearer(request, options);
+  const legacy = () => authenticateCredentialBearer(request, options);
+  const result = options.devices?.authenticate(request, options.provider, options.upstreamAccount, legacy) ?? legacy();
   if (result instanceof GatewayError) {
+    if (result.code === "client_upgrade_required" && options.desktopVersionGate) {
+      sendDesktopVersionGateError(request, reply, options.desktopVersionGate, result);
+      return;
+    }
     sendGatewayError(request, reply, result);
     return;
   }

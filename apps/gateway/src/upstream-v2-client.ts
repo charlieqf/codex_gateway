@@ -1,4 +1,4 @@
-import { GatewayError } from "@codex-gateway/core";
+import { GatewayError, type DeviceCandidate } from "@codex-gateway/core";
 
 export interface UpstreamV2CreateUserInput {
   externalProvider: string;
@@ -59,6 +59,7 @@ export interface UpstreamV2DisableUserResult {
 }
 
 export interface UpstreamV2Client {
+  prepareDeviceCheck?(input: DeviceCandidate): Promise<void>;
   createUser(input: UpstreamV2CreateUserInput): Promise<UpstreamV2CreateUserResult>;
   revokeKey(input: UpstreamV2RevokeKeyInput): Promise<UpstreamV2RevokeKeyResult>;
   disableUser(input: UpstreamV2DisableUserInput): Promise<UpstreamV2DisableUserResult>;
@@ -91,6 +92,18 @@ export class HttpUpstreamV2Client implements UpstreamV2Client {
         metadata: input.metadata ?? undefined
       },
       parse: parseCreateUserResult
+    });
+  }
+
+  async prepareDeviceCheck(input: DeviceCandidate): Promise<void> {
+    await this.request({
+      path: `/internal/users/${encodeURIComponent(input.principalId)}/device-check`,
+      idempotencyKey: `medevidence:${input.subjectId}:device-check`,
+      body: { external_user_id: input.subjectId, api_key_id: input.apiKeyId, key_prefix: input.keyPrefix },
+      parse: payload => {
+        if (!isRecord(payload) || payload.ready !== true || payload.principal_id !== input.principalId ||
+            payload.api_key_id !== input.apiKeyId) throw invalidUpstreamPayload();
+      }
     });
   }
 

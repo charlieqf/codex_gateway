@@ -380,6 +380,7 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
       }
       if (credits) this.db.prepare("UPDATE token_reservations SET credit_enabled = 1, credit_reserved_tokens = ? WHERE id = ?")
         .run(creditReserved, reservationId);
+      input.admitModel?.();
       return { ok: true, reservationId };
     });
   }
@@ -419,6 +420,7 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
         policy: null,
         windows
       });
+      input.admitModel?.();
       return reservationId;
     });
     return { reservationId: finalReservationId };

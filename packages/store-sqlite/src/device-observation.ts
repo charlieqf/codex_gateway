@@ -5,7 +5,7 @@ import { runInTransaction } from "./sql.js";
 import { tableExists } from "./sqlite-managed.js";
 
 type Tier = PhoneDeviceStatus["tier"];
-const limits = {
+export const limits = {
   paid: { maxActive: 2, maxRolling: 3 },
   free: { maxActive: 1, maxRolling: 2 },
   internal: { maxActive: 3, maxRolling: 5 },
@@ -14,7 +14,7 @@ const limits = {
 
 // Mirror activeForSubjectInTransaction without expiring, activating or auditing entitlements.
 // A gift can coexist with a membership but does not itself define a device tier.
-function tierLookup(db: DatabaseSync, now: Date) {
+export function tierLookup(db: DatabaseSync, now: Date) {
   const at = now.toISOString();
   const query = db.prepare(`
     SELECT plan_id, team_seat_id, state, period_start, (${freePlanSql}) AS allowance,

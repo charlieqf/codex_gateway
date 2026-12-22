@@ -17,7 +17,8 @@ import {
 import { unifiedClientKeyColumns } from "./columns.js";
 import { rowToUnifiedClientKey } from "./row-mappers.js";
 import { runInTransaction } from "./sql.js";
-import { logoutInTransaction, registrationResult, SqliteDeviceAuthorizations } from "./device-authorization.js";
+import { logoutInTransaction } from "./device-authorization.js";
+import { deviceAccount, loginGrant } from "./device-access.js";
 import { observedUsage } from "./device-observation.js";
 
 export function prepareIdentity(
@@ -290,7 +291,7 @@ export function createSession(
   input: CreatePhoneAuthSessionInput
 ): PhoneAuthSession & { deviceObserved?: true } {
   return runInTransaction(db, "BEGIN IMMEDIATE", () => {
-    const grant = input.observation && observeLogin(db, input.session, input.observation);
+    const grant = loginGrant(db, input);
     const session = grant && grant.expiresAt < input.session.absoluteExpiresAt.getTime()
       ? { ...input.session, absoluteExpiresAt: new Date(grant.expiresAt) } : input.session;
     insertSession(db, session);
@@ -315,24 +316,6 @@ export function createSession(
   });
 }
 
-function observeLogin(db: DatabaseSync, session: PhoneAuthSession,
-  input: NonNullable<CreatePhoneAuthSessionInput["observation"]>) {
-  const now = input.now();
-  const { subjectId, deviceId } = session;
-  const binding = { subjectId, deviceId, proofBinding: input.proofBinding, operationId: input.operationId };
-  // Removing a subject stops new enrollment, not recovery or logout of existing grants.
-  const { grantTtlMs } = input;
-  const result = input.intent === "login" && grantTtlMs !== undefined
-    ? new SqliteDeviceAuthorizations(db, () => ({ limits: null, grantTtlMs }), () => now.getTime())
-        .registerInTransaction(binding)
-    : registrationResult(db, binding, now.getTime());
-  if (!result && input.intent === "login") return;
-  if (result?.status !== "granted") {
-    throw new GatewayError({ code: "device_grant_invalid", httpStatus: 409, message: "Device grant unavailable." });
-  }
-  return result;
-}
-
 function linkedGrant(db: DatabaseSync, sessionId: string, now: Date) {
   return db.prepare(`
     SELECT g.id, g.subject_id, g.device_id, g.expires_at, s.phone_hash, s.auth_method
@@ -345,7 +328,12 @@ function linkedGrant(db: DatabaseSync, sessionId: string, now: Date) {
 export function getDeviceStatus(db: DatabaseSync, sessionId: string, now: Date) {
   return runInTransaction(db, "BEGIN", () => {
     const grant = linkedGrant(db, sessionId, now);
-    return grant ? { expiresAt: Number(grant.expires_at), ...observedUsage(db, String(grant.subject_id), now) } : null;
+    if (!grant) return null;
+    const subject = String(grant.subject_id);
+    const account = deviceAccount(db, subject);
+    const status = observedUsage(db, subject, now);
+    if (account?.exempt) status.usage.limits = null;
+    return { enforced: !!account, expiresAt: Number(grant.expires_at), ...status };
   });
 }
 

@@ -1,6 +1,6 @@
 # MedEvidence 桌面端设备限制的 Gateway 评审与实施计划
 
-2026-12-15 修订。G1 初版已部署。本机退出修订和 G2 已在 Gateway、Desktop 本地实现并联调，尚未上线。G3、G4 为计划。原始需求见 Desktop 仓库 `docs/outbox/medevidence-desktop-device-limits-gateway-review-2026-12-14.zh-CN.md`。与原稿冲突的跨设备操作以本次决定为准。
+2026-12-15 修订。G1 初版已部署。本机退出修订和 G2 已在 Gateway、Desktop 本地实现并联调，尚未上线。G3、G4 后续进展见[本地实现和联调合同](./medevidence-desktop-device-limits-g3-g4.zh-CN.md)。原始需求见 Desktop 仓库 `docs/outbox/medevidence-desktop-device-limits-gateway-review-2026-12-14.zh-CN.md`。与原稿冲突的跨设备操作以本次决定为准。
 
 ## 已确认的用户边界
 

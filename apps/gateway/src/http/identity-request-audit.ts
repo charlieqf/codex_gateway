@@ -21,7 +21,7 @@ export interface IdentityRequestAuditContext extends IdentityAuditFacts {
 
 function safeText(value: unknown, maximum: number): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= maximum &&
-    !/[\u0000-\u001f\u007f]/u.test(value) && !/(?:cgu_live_|rft_|Bearer |eyJ)/u.test(value) ? value : null;
+    !/[\u0000-\u001f\u007f]/u.test(value) && !/(?:cgu_live_|cgd_[rgm]_|rft_|Bearer |eyJ)/u.test(value) ? value : null;
 }
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)

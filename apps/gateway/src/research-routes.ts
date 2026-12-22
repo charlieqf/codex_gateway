@@ -199,6 +199,7 @@ export function registerResearchRoutes(
 
       try {
         const result = options.store.createRun({
+          admitModel: context.admitModel,
           subjectId: context.subject.id,
           credentialId: context.credential.id,
           requestId: request.id,
@@ -249,6 +250,7 @@ export function registerResearchRoutes(
         reply.code(202);
         return result.receipt;
       } catch (error) {
+        if (error instanceof GatewayError) return sendResearchError(request, reply, error);
         request.log.error(
           {
             request_id: request.id,

@@ -159,32 +159,38 @@ export class SqliteDeviceAuthorizations {
 
   // Only a newly admitted model call may advance activity. Reads and recovery never do.
   recordActivity(subjectId: string, grantId: string): "recorded" | "inactive" | "active_limit" {
-    return runInTransaction(this.db, "BEGIN IMMEDIATE", () => {
-      const now = this.clock();
-      const { active, limits } = this.snapshot(subjectId, now);
-      const device = active.find(d => d.grant.id === grantId);
-      if (!device) return "inactive";
-      if (limits && active.length > limits.maxActive) return "active_limit";
-      this.db.prepare(`
-        UPDATE device_installations SET last_activity_at=MAX(last_activity_at, ?)
-        WHERE subject_id=? AND device_id=?
-      `).run(now, subjectId, device.deviceId);
-      return "recorded";
-    });
+    return runInTransaction(this.db, "BEGIN IMMEDIATE", () => this.recordActivityInTransaction(subjectId, grantId));
+  }
+
+  recordActivityInTransaction(subjectId: string, grantId: string): "recorded" | "inactive" | "active_limit" {
+    const now = this.clock();
+    const { active, limits } = this.snapshot(subjectId, now);
+    const device = active.find(d => d.grant.id === grantId);
+    if (!device) return "inactive";
+    if (limits && active.length > limits.maxActive) return "active_limit";
+    this.db.prepare(`
+      UPDATE device_installations SET last_activity_at=MAX(last_activity_at, ?)
+      WHERE subject_id=? AND device_id=?
+    `).run(now, subjectId, device.deviceId);
+    return "recorded";
   }
 
   // A plan change never revokes grants. Over-limit accounts wait for local logout or expiry.
   reconcilePolicy(subjectId: string) {
-    return runInTransaction(this.db, "BEGIN IMMEDIATE", () => {
-      const now = this.clock();
-      const { devices, limits } = this.snapshot(subjectId, now);
-      const usage = deviceUsage(devices, limits, now);
-      const over = limits && usage.rolling > limits.maxRolling;
-      this.db.prepare(`
-        UPDATE device_grants SET retained=(? AND expires_at>?) WHERE subject_id=? AND revoked_at IS NULL
-      `).run(over ? 1 : 0, now, subjectId);
-      return usage;
-    });
+    return runInTransaction(this.db, "BEGIN IMMEDIATE", () => this.reconcileInTransaction(subjectId));
+  }
+
+  reconcileInTransaction(subjectId: string) {
+    const now = this.clock();
+    const { devices, limits } = this.snapshot(subjectId, now);
+    const usage = deviceUsage(devices, limits, now);
+    const retain = limits && usage.rolling > limits.maxRolling ? 1 : 0;
+    // Expiry alone must not erase an existing downgrade exception. Local logout still ends it.
+    this.db.prepare(`
+      UPDATE device_grants SET retained=? WHERE subject_id=? AND revoked_at IS NULL
+        AND retained<>? AND (?=0 OR expires_at>?)
+    `).run(retain, subjectId, retain, retain, now);
+    return usage;
   }
 }
 
