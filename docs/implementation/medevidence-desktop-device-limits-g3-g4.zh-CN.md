@@ -1,6 +1,6 @@
 # MedEvidence 桌面设备限制 G3、G4 联调合同
 
-2026-12-22 已在本地接通 Gateway、MedEvidence v2 和 Desktop。短信签发方由本地测试模拟，尚未启用生产试点。计数规则及本机退出边界沿用[原方案](./medevidence-desktop-device-limits-gateway-plan-2026-12-15.zh-CN.md)。
+2026-12-22 仅 [Gateway 完成生产部署](../archive/operations/desktop-g3-g4-2026-12-22.md)。MedEvidence v2 和 Desktop 已推送代码，本次未发布。三端本地联调使用模拟短信签发方，生产试点尚未启用。计数规则及本机退出边界沿用[原方案](./medevidence-desktop-device-limits-gateway-plan-2026-12-15.zh-CN.md)。
 
 ## 生效条件
 

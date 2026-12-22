@@ -1,5 +1,9 @@
 # System Status
 
+## Desktop device authorization G3 and G4 (2026-12-22 Beijing)
+
+At 18:58 R760 started Gateway `a911234` with schema 56 and the two-minute model call clock tolerance from `9b1b3fd`. Device enrollment and enforcement remain off. Only Gateway was deployed. All six public model checks passed. Public health recovered 10.31 seconds after the first failed sample. [Release verification](../archive/operations/desktop-g3-g4-2026-12-22.md)
+
 ## Desktop device authorization storage G1 (2026-12-15 Beijing)
 
 At 08:36 R760 started Gateway `69d8921`. Schema 53 added two empty device tables. G1 leaves existing login and model traffic unchanged. No account is enrolled and device limits are off.
