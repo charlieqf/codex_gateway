@@ -1,5 +1,9 @@
 # System Status
 
+## Current credential token balance (2026-12-23 Beijing)
+
+At 08:21 R760 deployed Gateway `dcd2abc` with schema 56. `GET /gateway/credentials/current` now reports `token_usage.available_tokens` when the spendable balance is known. A public model call reduced the test balance from 500,000 to 499,831 tokens, matching the settled charge. The first attempt rolled back after a packaging permission error. Public health recovered in 19.57 seconds on rollback and 11.34 seconds on the successful cutover. [Release verification](../archive/operations/credential-token-balance-2026-12-23.md)
+
 ## Desktop device authorization G3 and G4 (2026-12-22 Beijing)
 
 At 18:58 R760 started Gateway `a911234` with schema 56 and the two-minute model call clock tolerance from `9b1b3fd`. Device enrollment and enforcement remain off. Only Gateway was deployed. All six public model checks passed. Public health recovered 10.31 seconds after the first failed sample. [Release verification](../archive/operations/desktop-g3-g4-2026-12-22.md)
