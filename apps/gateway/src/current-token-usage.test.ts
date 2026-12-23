@@ -80,16 +80,22 @@ it("applies the stricter credential cap only to the plan share", async () => {
   expect((await f.current()).available_tokens).toBe(0);
 });
 
-it("releases the unused portion of a reservation spanning two balances", async () => {
+it("releases gift and wallet reservations when actual usage fits in the plan", async () => {
   const f = fixture({ gift: "code", plan: "code" });
   f.grant(360_000);
   expect((await f.current()).available_tokens).toBe(600_000);
-  const pending = await f.reserve("pending", 120_000);
+  const pending = await f.reserve("pending", 250_000);
   if (!pending.ok) throw pending.error;
-  expect((await f.current()).available_tokens).toBe(480_000);
+  expect(await f.current()).toMatchObject({
+    accounting_mode: "free_then_plan_then_credits_v1", plan_first: true, available_tokens: 350_000,
+    day: { reserved: 160_000 }, free_allowance: { total: { reserved: 80_000 } }, token_credits: { reserved_tokens: 10_000 }
+  });
   await f.limiter.finalize({ reservationId: pending.reservationId, now,
     usage: { promptTokens: 39_000, completionTokens: 1_000, totalTokens: 40_000 } });
-  expect((await f.current()).available_tokens).toBe(560_000);
+  expect(await f.current()).toMatchObject({
+    available_tokens: 560_000, day: { used: 40_000, reserved: 0 },
+    free_allowance: { total: { used: 0, reserved: 0 } }, token_credits: { available_tokens: 360_000, reserved_tokens: 0 }
+  });
 });
 
 it("excludes an out-of-scope gift but keeps the eligible plan and wallet", async () => {

@@ -104,7 +104,7 @@ Content-Type: application/json
 
 | event_type | 业务作用 | 调用规则 |
 | --- | --- | --- |
-| purchase | 按指定 Plan 创建权益 | 原免费／合规赠送额度与零售月年付并存，先消耗免费／赠送额度，不重新发放免费额度 |
+| purchase | 按指定 Plan 创建权益 | 保留原注册或一次性赠额及用量，不补发。返回 `token_usage.plan_first=true` 时先扣有效套餐，再扣永久赠额 |
 | renew | 创建下一期权益 | 未来开始的权益为 scheduled；默认不能与当前期重叠；免费无限期权益或已无 active 权益的账户不能直接按 renew 处理 |
 | pause | 暂停权益 | 不自动暂停扣款，也不延后权益结束时间 |
 | resume | 恢复权益 | 遵循合法状态流转，不重新发放额度或重置周期 |

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { deviceWindowMs, type PhoneDeviceStatus } from "@codex-gateway/core";
-import { freePlanSql, giftPlanPrefix, paidMembershipPlanIds, paidPlanSql } from "./free-allowance.js";
+import { freePlanSql, giftPlanPrefix, paidMembershipPlanIds, sharedPlanSql } from "./free-allowance.js";
 import { runInTransaction } from "./sql.js";
 import { tableExists } from "./sqlite-managed.js";
 
@@ -18,7 +18,7 @@ export function tierLookup(db: DatabaseSync, now: Date) {
   const at = now.toISOString();
   const query = db.prepare(`
     SELECT plan_id, team_seat_id, state, period_start, (${freePlanSql}) AS allowance,
-           (${paidPlanSql}) AS retail
+           (${sharedPlanSql}) AS shares_free
     FROM entitlements WHERE subject_id=? AND (state='paused' OR
       (state IN ('active','scheduled') AND (period_end IS NULL OR period_end>?)))
     ORDER BY period_start, created_at
@@ -31,7 +31,7 @@ function deviceTier(rows: Record<string, unknown>[], at: string): Tier {
   const active = current.filter(r => r.state === "active" && String(r.period_start) <= at);
   if (current.every(r => r.allowance)) {
     const next = rows.find(r => r.state === "scheduled" && String(r.period_start) <= at
-      && (!current.length || r.retail));
+      && (!current.length || r.shares_free));
     if (next) active.push(next);
   }
   const primary = active.findLast(r => !r.allowance);

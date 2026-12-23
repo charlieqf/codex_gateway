@@ -153,6 +153,42 @@ describe("shop trial orders", () => {
     });
   });
 
+  it.each([4, 30, 32])("charges the seven-day card before signup Free for %i million tokens", async millions => {
+    const f = fixture();
+    const {subject, backing} = f.seed();
+    const template = phoneSignupFreePlan(now);
+    const plan = f.store.createPlan({...template, id: "plan_free_once_fixture_v1", policy: {...template.policy, tokensTotal: 5_000_000}});
+    const free = f.store.grantEntitlement({subjectId: subject.id, planId: plan.id, periodKind: "unlimited", now});
+    await f.app.inject({method: "POST", url, headers, payload: weekly});
+    await f.resolve("existing-weekly");
+    const receipt = (await query(f)).json().orders[0];
+    const trial = f.store.getEntitlement(receipt.entitlement_id)!;
+    const limiter = new SqliteTokenBudgetLimiter({db: f.store.database});
+    const budget = {subjectId: subject.id, entitlementId: trial.id, policy: trial.policySnapshot,
+      entitlementPeriodStart: trial.periodStart, entitlementPeriodEnd: trial.periodEnd, scope: "code" as const};
+    for (let i = 0; i < millions * 2; i++) {
+      const at = new Date(now.getTime() + i * 60_000);
+      const result = await limiter.acquire({...budget, now: at, requestId: "card-" + i, credentialId: backing.record.id,
+        estimatedPromptTokens: 500_000, provider: null, upstreamAccountId: null});
+      if (!result.ok) throw result.error;
+      if (!i) expect(await limiter.getCurrentUsage({...budget, now: at})).toMatchObject({
+        total: {reserved: 500_000}, freeAllowance: {total: {reserved: 0}}
+      });
+      await limiter.finalize({reservationId: result.reservationId, now: at,
+        usage: {promptTokens: 500_000, completionTokens: 0, totalTokens: 500_000}});
+    }
+    const at = new Date(now.getTime() + millions * 120_000);
+    const freeRemaining = millions === 32 ? 3_000_000 : 5_000_000;
+    expect(publicTokenUsage(await limiter.getCurrentUsage({...budget, now: at}))).toMatchObject({
+      plan_first: true, accounting_mode: "free_then_paid_v1", available_tokens: (35 - millions) * 1_000_000,
+      total: {remaining: millions === 4 ? 26_000_000 : 0}, free_allowance: {total: {remaining: freeRemaining}}
+    });
+    const expiry = new Date(receipt.period_end);
+    expect(f.store.entitlementAccessForSubject(subject.id, expiry)).toMatchObject({entitlement: {id: free.id}});
+    expect(await limiter.getCurrentUsage({subjectId: subject.id, entitlementId: free.id, policy: free.policySnapshot,
+      scope: "code", now: expiry})).toMatchObject({availableTokens: freeRemaining});
+  });
+
   it("shares one trial balance across the UTC month boundary, including outstanding reservations", async () => {
     const f = fixture();
     const {subject, backing} = f.seed();
@@ -192,6 +228,34 @@ describe("shop trial orders", () => {
     await spend("extra", 5, next);
     expect(f.store.getTokenCreditWallet(subject.id, next).chargedTokens).toBe(5);
     expect(f.store.entitlementAccessForSubject(subject.id, new Date(receipt.period_end)).status).toBe("expired");
+  });
+
+  it("keeps a concurrent card reservation intact when actual usage exceeds the card and Free combined", async () => {
+    const f = fixture();
+    const {subject, backing} = f.seed();
+    const template = phoneSignupFreePlan(now);
+    const gift = f.store.createPlan({...template, id: "plan_gift_once_check_v1", policy: {...template.policy, tokensTotal: 10}});
+    f.store.grantEntitlement({subjectId: subject.id, planId: gift.id, periodKind: "unlimited", now});
+    await f.app.inject({method: "POST", url, headers, payload: weekly});
+    await f.resolve("concurrent-card");
+    const trial = f.store.getEntitlement((await query(f)).json().orders[0].entitlement_id)!;
+    const limiter = new SqliteTokenBudgetLimiter({db: f.store.database});
+    const budget = {subjectId: subject.id, entitlementId: trial.id, now, scope: "code" as const,
+      policy: {...trial.policySnapshot, tokensTotal: 100}};
+    const reserve = (requestId: string, estimatedPromptTokens: number) => limiter.acquire({...budget, requestId,
+      credentialId: backing.record.id, estimatedPromptTokens, provider: null, upstreamAccountId: null});
+    const first = await reserve("held", 80);
+    const second = await reserve("overflow", 30);
+    if (!first.ok || !second.ok) throw new Error("Card reservation failed");
+    const settled = await limiter.finalize({reservationId: second.reservationId, now,
+      usage: {promptTokens: 30, completionTokens: 5, totalTokens: 35}});
+    expect(settled.finalTotalTokens).toBe(35);
+    expect(await limiter.getCurrentUsage(budget)).toMatchObject({
+      total: {used: 20, reserved: 80}, freeAllowance: {total: {used: 10, reserved: 0}}, availableTokens: 0
+    });
+    await limiter.finalize({reservationId: first.reservationId, now,
+      usage: {promptTokens: 80, completionTokens: 0, totalTokens: 80}});
+    expect(await limiter.getCurrentUsage(budget)).toMatchObject({total: {used: 100, reserved: 0}});
   });
 
   it("respects stricter credential limits on a weekly trial and spends credits only above the effective quota", async () => {

@@ -4,7 +4,7 @@ import { entitlementColumns } from "./columns.js";
 import { insertTransitionAudit } from "./entitlement-audit.js";
 import { currentExists } from "./entitlement-queries.js";
 import { rowToEntitlement } from "./row-mappers.js";
-import { freePlanSql, paidPlanSql } from "./free-allowance.js";
+import { freePlanSql, sharedPlanSql } from "./free-allowance.js";
 
 export function activeForSubjectInTransaction(
   db: DatabaseSync,
@@ -39,7 +39,7 @@ export function activeForSubjectInTransaction(
          FROM entitlements
          WHERE subject_id = ?
            AND state = 'scheduled'
-           ${hasFree ? `AND (${paidPlanSql})` : ""}
+           ${hasFree ? `AND (${sharedPlanSql})` : ""}
            AND period_start <= ?
          ORDER BY period_start ASC, created_at ASC
          LIMIT 1`

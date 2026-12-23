@@ -103,7 +103,7 @@ granted_tokens 为累计追加；charged_tokens 为实际结算净消耗；balan
 
 ## 扣费、有效期与边界
 
-1. 保持现有免费／旧赠送与套餐的扣费关系：零售用户先用可参与扣费的免费／旧赠送额度，再用当期套餐可用额度，最后用新追加 Token。内部套餐仍沿用其原本是否使用旧赠送额度的规则。追加 Token 使用数量计费，与现有 Token 计数口径一致，不进行金额换算。
+1. 当 `token_usage.plan_first=true` 时先用有效套餐，再用注册或一次性赠额，最后使用追加 Token。内部套餐仍沿用其原本是否使用旧赠送额度的规则。追加 Token 使用数量计费，与现有 Token 计数口径一致，不进行金额换算。
 2. 当日和当月任一套餐 Token 额度不足，不足部分均可由追加余额支付；套餐额度次日或下周期恢复后，优先用恢复后的套餐额度。一个请求可跨多个额度结算。
 3. 例如免费剩 100 万、套餐当日剩 200 万、追加余额 1000 万，一次结算 400 万 Token：分别扣 100 万、200 万、100 万，追加余额剩 900 万。这里只演示账本拆分，实际请求仍须满足每分钟与单次限制。
 4. 追加余额不随套餐到期、替换、取消或日／月额度重置而清零。它不延长模型 Key、不解除停用、不发放套餐或图像等能力。调用仍需有效凭据和原有访问权益；正常有注册 Free 的账户在付费到期后可通过该 Free 权益继续消费余额。仅有已到期权益的历史账户须另恢复合法访问权益，余额本身保留。
@@ -112,7 +112,7 @@ granted_tokens 为累计追加；charged_tokens 为实际结算净消耗；balan
 7. 上游实际消耗可能超过请求前估算，已发生的超额仍记账，balance_tokens 可能短暂为负，available_tokens 最低为 0；后续发放先抵这部分已发生用量。调用方应展示余额及预留，不把请求前估算视为最终账单。
 8. 本期不提供负数发放、退款扣回、过期余额、金额钱包或同周期套餐升级结转。资金退款由支付后端处理；如退款还需撤回 Token，必须另行约定补偿接口，不能用 quota-reset 或取消套餐模拟。
 
-客户端现有 `GET /gateway/credentials/current` 的 `token_usage` 增加 `token_credits`，并在有追加账户时返回 `accounting_mode=free_then_plan_then_credits_v1`。现有 day/month 与 free_allowance 仍表示原账本；账户页中的其他钱包占位字段不代表此余额。
+客户端现有 `GET /gateway/credentials/current` 的 `token_usage` 增加 `token_credits`，并在有追加账户时返回 `accounting_mode=free_then_plan_then_credits_v1`。扣费顺序优先读取 [plan_first](../consumer-technical-guide.md#desktop-额度展示与扣费顺序)。现有 day/month 与 free_allowance 仍表示原账本；账户页中的其他钱包占位字段不代表此余额。
 
 ## 错误与重试
 

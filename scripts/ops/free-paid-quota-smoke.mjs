@@ -30,7 +30,7 @@ const policy = { tokensPerMinute: 300000, tokensPerDay: null, tokensPerMonth: nu
   maxPromptTokensPerRequest: null, maxTotalTokensPerRequest: null, reserveTokensPerRequest: 0, missingUsageCharge: "none" };
 store.createPlan({ id: "plan_free_once_fixture_v1", displayName: "Free", scopeAllowlist: ["code"], policy });
 store.createPlan({ id: "plan_paid_monthly_v1", displayName: "Monthly", scopeAllowlist: ["code"],
-  policy: { ...policy, tokensPerDay: 100000, tokensPerMonth: 200000 } });
+  policy: { ...policy, tokensTotal: null, tokensPerDay: 75000, tokensPerMonth: 200000 } });
 const free = store.grantEntitlement({ subjectId: issued.record.subjectId, planId: "plan_free_once_fixture_v1", periodKind: "unlimited", now });
 const app = buildGateway({ authMode: "credential", sessionStore: store, observationStore: store, logger: false,
   billingAdminToken: "synthetic-billing-admin-token", now: () => now,
@@ -65,11 +65,13 @@ try {
   const current = await app.inject({ method: "GET", url: "/gateway/credentials/current", headers });
   assert.equal(current.statusCode, 200);
   const usage = current.json().token_usage;
+  assert.equal(usage.plan_first, true);
+  assert.equal(usage.available_tokens, 5000);
   assert.equal(usage.accounting_mode, "free_then_paid_v1");
   assert.equal(usage.free_allowance.entitlement_id, free.id);
-  assert.equal(usage.free_allowance.total.used, 10000);
-  assert.equal(usage.day.used, 70000);
-  assert.equal(usage.month.used, 70000);
+  assert.equal(usage.free_allowance.total.used, 5000);
+  assert.equal(usage.day.used, 75000);
+  assert.equal(usage.month.used, 75000);
   const account = await app.inject({ method: "GET", url: `/gateway/admin/billing/v1/users/${issued.record.subjectId}/entitlements`, headers: billingHeaders });
   assert.equal(account.statusCode, 200);
   assert.equal(account.json().current.id, paidId);
@@ -80,8 +82,8 @@ try {
   assert.equal(replay.json().idempotent_replay, true);
   assert.equal(store.getEntitlement(free.id).state, "active");
   assert.deepEqual(store.database.prepare("PRAGMA foreign_key_check").all(), []);
-  console.log(JSON.stringify({ assertions: "passed", compiled_routes: cases, total_usage: 80000, free_usage: 10000,
-    paid_usage: 70000, billing_read_and_replay: "passed", cleanup: [], production_accounts_created: 0, external_model_calls: 0 }));
+  console.log(JSON.stringify({ assertions: "passed", compiled_routes: cases, total_usage: 80000, free_usage: usage.free_allowance.total.used,
+    paid_usage: usage.month.used, billing_read_and_replay: "passed", cleanup: [], production_accounts_created: 0, external_model_calls: 0 }));
 } finally {
   await app.close();
   await new Promise((resolve, reject) => upstream.close((error) => error ? reject(error) : resolve()));

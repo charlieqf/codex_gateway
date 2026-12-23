@@ -10,15 +10,24 @@ import * as plans from "./plans.js";
 // These are the public product IDs, not all internal or historical Plan templates.
 // plan_free_once_fixture_v1 exists only so tests can pin a custom allowance.
 const freePlanIds = ["plan_free_once_1m_v1", "plan_free_once_fixture_v1", "plan_free_daily_100k_v1", "plan_free_daily_10k_v1", "plan_free_daily_1m_v1"];
-// Operator gift templates (e.g. plan_gift_once_10m_v1) are one-off allowances:
-// they coexist with a paid purchase and are spent first, exactly like the signup
-// Free, instead of blocking the purchase as a conflicting entitlement.
+// Operator gifts and signup Free are lifetime allowances, separate from a purchased plan.
 export const giftPlanPrefix = "plan_gift_once_";
 export const trialPlanId = "plan_shop_trial_daily_v1";
 export const paidMembershipPlanIds: readonly string[] = ["plan_paid_monthly_v1", "plan_paid_yearly_v1"];
 const paidPlanIds = [...paidMembershipPlanIds, trialPlanId];
+export const weekCardPlan = "plan_offline_1_live_week_30m_v1";
+export const calendarMonthPlans = [...paidMembershipPlanIds,
+  "plan_offline_3_standard_monthly_500m_v1", "plan_offline_4_standard_yearly_800m_v1"];
+// Offline cards share the allowance ledger without changing retail credential or renewal rules.
+const sharedPlanIds = [...calendarMonthPlans, trialPlanId, weekCardPlan,
+  "plan_offline_0_trial_daily_15m_v1", "plan_offline_2_live_month_200m_v1"];
 export const freePlanSql = `(plan_id IN ('${freePlanIds.join("', '")}') OR plan_id GLOB '${giftPlanPrefix}*') AND period_kind = 'unlimited' AND period_end IS NULL`;
 export const paidPlanSql = `plan_id IN ('${paidPlanIds.join("', '")}')`;
+export const sharedPlanSql = `plan_id IN ('${sharedPlanIds.join("', '")}')`;
+
+export function sharesFreeAllowance(planId: string): boolean {
+  return sharedPlanIds.includes(planId);
+}
 
 export function isRetailPaidPlan(planId: string): boolean {
   return paidPlanIds.includes(planId);

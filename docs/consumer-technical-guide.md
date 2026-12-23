@@ -52,6 +52,28 @@ Gateway 不会自动裁剪云端文本输入或保证满窗口仍有完整输出
 其中 `maxPromptTokensPerRequest`、`maxTotalTokensPerRequest` 和 `tokensPerMinute` 可能低于模型上限。
 长窗口只扩大原文容量；字段的页码、行号、原文引用和预览跳转仍需文档解析与证据定位流程提供。
 
+## Desktop 额度展示与扣费顺序
+
+`GET /gateway/credentials/current` 的 `token_usage` 新增可选布尔字段 `plan_first`。
+当有效付费套餐与当前凭据可用的永久赠额并存时，返回 `plan_first: true`。
+建议提示“优先使用有效期内的套餐额度，用完后依次使用永久赠额和追加余额”。
+套餐到期后刷新接口，按当前有效权益展示。购买、续费和兑换请求无需改动。
+
+为兼容已发布客户端，`accounting_mode` 沿用 `free_then_paid_v1` 和
+`free_then_plan_then_credits_v1`。新客户端优先读取 `plan_first`，字段缺失时沿用原逻辑，
+兼容旧网关和历史每日免费权益。旧版客户端的扣费提示可能仍显示旧顺序。
+
+| 展示项 | token_usage 字段 |
+| --- | --- |
+| 当前累计可用量 | `available_tokens`，已扣除在途预留。null 表示不限，缺失表示无法确认 |
+| 当期套餐 | 取 `total.remaining`、`day.remaining`、`month.remaining` 中最小的非空值，不能相加 |
+| 注册或一次性赠额 | `free_allowance.total.remaining` |
+| 充值或兑换余额 | `token_credits.available_tokens` |
+
+微信小店周卡看 `total`，线下直播周卡看覆盖整期的 `month`。窗口起止以服务端为准。
+分钟和单次限制仍独立生效。单次请求可跨账本，结算后刷新余额，不要在客户端重复扣减。
+例如周卡剩 20 万、永久赠额剩 5 万，实际计费 23 万时扣套餐 20 万、赠额 3 万，追加余额不变。
+
 ## 在线分析技能权限
 
 AIPAL、PanEcho 分别通过 `GET /gateway/aipal/v1/capabilities`、

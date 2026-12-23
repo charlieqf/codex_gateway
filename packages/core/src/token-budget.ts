@@ -177,6 +177,8 @@ export interface TokenUsageSnapshot {
   source: "entitlement" | "subject";
   /** Cumulative capacity after reservations. Null means unlimited, absent means unknown. */
   availableTokens?: number | null;
+  /** An eligible time-limited plan is charged before the lifetime allowance. */
+  planFirst?: boolean;
   minute: WindowSnapshot;
   day: WindowSnapshot;
   month: WindowSnapshot;

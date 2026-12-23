@@ -21,6 +21,8 @@ export function publicTokenUsage(usage: TokenUsageSnapshot) {
     month: publicTokenWindow(usage.month),
     ...(usage.total ? { total: publicTokenWindow(usage.total) } : {}),
     ...(usage.freeAllowance ? {
+      // Preserve v1 accounting_mode values for existing clients. plan_first overrides their order.
+      ...(usage.planFirst ? { plan_first: true } : {}),
       accounting_mode: "free_then_paid_v1",
       free_allowance: {
         entitlement_id: usage.freeAllowance.entitlementId,

@@ -36,7 +36,7 @@ import { rowToEntitlement } from "./row-mappers.js";
 import * as subjectsStore from "./subjects.js";
 import {
   activeFreeAllowance, recoverReplacedFreeAllowance, freePlanSql, isFreeAllowance,
-  isRetailPaidPlan, paidMembershipPlanIds, trialPlanId
+  isRetailPaidPlan, paidMembershipPlanIds, sharesFreeAllowance, trialPlanId
 } from "./free-allowance.js";
 import { activeForSubjectInTransaction } from "./entitlement-transitions.js";
 import { runInTransaction } from "./sql.js";
@@ -255,7 +255,7 @@ export function listEntitlements(
   assertSubjectExists(db, input.subjectId);
   const now = input.now ?? new Date();
   const current = runInTransaction(db, "BEGIN IMMEDIATE", () => activeForSubjectInTransaction(db, input.subjectId, now));
-  const freeAllowance = current && isRetailPaidPlan(current.planId) ? activeFreeAllowance(db, input.subjectId, now) : null;
+  const freeAllowance = current && sharesFreeAllowance(current.planId) ? activeFreeAllowance(db, input.subjectId, now) : null;
   const all = entitlementQueries
     .list(db, { subjectId: input.subjectId })
     .filter((entitlement) => entitlement.id !== current?.id && entitlement.id !== freeAllowance?.id);
@@ -354,7 +354,7 @@ function preflight(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, n
 
     if (input.eventType === "purchase") {
       const conflicts = [active, paused].some((entitlement) => entitlement &&
-        !(isRetailPaidPlan(plan.id) && isFreeAllowance(entitlement)));
+        !(sharesFreeAllowance(plan.id) && isFreeAllowance(entitlement)));
       if (conflicts && !input.replaceCurrent) {
         throw new GatewayError({
           code: "entitlement_already_active",
@@ -423,7 +423,7 @@ function applyEntitlementChange(
         ...cancelEntitlements(
           db,
           activeAndMaybePausedEntitlements(db, input.subjectId, Boolean(input.replacePaused))
-            .filter((entitlement) => !(isRetailPaidPlan(plan.id) && isFreeAllowance(entitlement))),
+            .filter((entitlement) => !(sharesFreeAllowance(plan.id) && isFreeAllowance(entitlement))),
           now,
           "replaced",
           billingEventId,
@@ -933,7 +933,7 @@ function resolveTransitionTarget(
       : activeEntitlement(db, input.subjectId, now);
   if (!input.entitlementId && (!target || isFreeAllowance(target))) {
     const retail = entitlementQueries.list(db, { subjectId: input.subjectId })
-      .filter((entitlement) => isRetailPaidPlan(entitlement.planId));
+      .filter((entitlement) => sharesFreeAllowance(entitlement.planId));
     if (retail.length > 0) {
       // A payment cancellation must never accidentally cancel the base Free
       // allowance after the paid entitlement has been paused or expired.

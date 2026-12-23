@@ -156,7 +156,28 @@ describe("credit reservation and settlement", () => {
     expect(applied.stderr).toContain("wallet-aware recovery");
     expect(f.wallet()).toMatchObject({ grantedTokens: 5000, chargedTokens: 500 });
   });
-  it("splits Free then paid then credits when the day cap is reached, retaining full observed usage", async () => {
+  it("protects another request's plan share and releases a waived three-way reservation", async () => {
+    const f = fixture();
+    f.grant({ tokens: 500 });
+    const paid = f.paid();
+    const current = () => f.limiter.getCurrentUsage({ ...f.usageInput(paid), scope: "code" });
+    const a = await f.acquire(paid, "first", 1500);
+    const b = await f.acquire(paid, "second", 2000);
+    if (!a.ok || !b.ok) throw new Error("reservation failed");
+    expect(await current()).toMatchObject({ availableTokens: 0, day: { reserved: 2000 },
+      freeAllowance: { total: { reserved: 1000 } }, tokenCredits: { reservedTokens: 500 } });
+    expect(await f.acquire(paid, "blocked", 1)).toMatchObject({ ok: false });
+    await f.limiter.finalize({ reservationId: b.reservationId, now,
+      usage: { promptTokens: 2000, completionTokens: 0, totalTokens: 2000 },
+      charge: { reason: "empty_response", exemptAttempts: [1], usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } } });
+    expect(await current()).toMatchObject({ availableTokens: 2000, day: { reserved: 1500 },
+      freeAllowance: { total: { reserved: 0 } }, tokenCredits: { reservedTokens: 0 } });
+    await f.limiter.finalize({ reservationId: a.reservationId, now,
+      usage: { promptTokens: 1500, completionTokens: 700, totalTokens: 2200 } });
+    expect(await current()).toMatchObject({ availableTokens: 1300, day: { used: 2000, reserved: 0 },
+      freeAllowance: { total: { used: 200 } }, tokenCredits: { chargedTokens: 0 } });
+  });
+  it("splits paid then Free then credits when the day cap is reached, retaining full observed usage", async () => {
     const f = fixture(); f.grant(); const paid = f.paid();
     const id = await f.consume(paid, "split", 4500);
     expect(await f.limiter.getCurrentUsage(f.usageInput(paid))).toMatchObject({ minute: { used: 4500 }, day: { used: 2000 },

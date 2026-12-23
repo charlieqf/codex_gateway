@@ -65,7 +65,7 @@ describe("operator gift allowance", () => {
     return { ...f, gift };
   }
 
-  it("keeps the gift on a paid purchase sent without replace_current and spends it first", async () => {
+  it("keeps the gift on a paid purchase sent without replace_current and leaves the unused gift intact", async () => {
     const f = withGift();
     expect(f.store.getEntitlement(f.free.id)).toMatchObject({ state: "cancelled", cancelledReason: "replaced" });
     await f.consume(f.gift, "gift-only", 5_000, nextDay);
@@ -76,9 +76,8 @@ describe("operator gift allowance", () => {
     expect(f.store.getEntitlement(f.gift.id)?.state).toBe("active");
     expect(f.store.getEntitlement(f.free.id)?.state).toBe("cancelled");
     await f.consume(paid, "after-purchase", 30_000, nextDay);
-    // 25k of the gift remains and is spent before the paid balance.
-    expect(await f.usage(paid, nextDay)).toMatchObject({ day: { used: 5_000 },
-      freeAllowance: { entitlementId: f.gift.id, total: { used: 30_000, remaining: 0 } } });
+    expect(await f.usage(paid, nextDay)).toMatchObject({ day: { used: 30_000 },
+      freeAllowance: { entitlementId: f.gift.id, total: { used: 5_000, remaining: 25_000 } } });
   });
 
   it.each(["a_signup", "z_signup"])("keeps the replacement gift when grant timestamps tie (old id %s)", async id => {
@@ -88,9 +87,9 @@ describe("operator gift allowance", () => {
     const paid = f.event().entitlement!;
     expect(f.store.getEntitlement(id)).toMatchObject({ state: "cancelled", cancelledReason: "replaced" });
     expect(await f.usage(paid)).toMatchObject({ availableTokens: 80_000, freeAllowance: { entitlementId: f.gift.id } });
-    await f.consume(paid, "spend-gift", 31_000);
-    expect(await f.usage(paid)).toMatchObject({ availableTokens: 49_000, day: { used: 1_000 },
-      freeAllowance: { total: { used: 30_000 } } });
+    await f.consume(paid, "split-gift", 51_000);
+    expect(await f.usage(paid)).toMatchObject({ availableTokens: 29_000, day: { used: 50_000 },
+      freeAllowance: { total: { used: 1_000 } } });
   });
 
   it("survives cancellation of the paid membership", () => {
@@ -114,6 +113,39 @@ describe("operator gift allowance", () => {
 });
 
 describe("one-off Free and paid balances", () => {
+  it.each([
+    "plan_offline_0_trial_daily_15m_v1", "plan_offline_2_live_month_200m_v1",
+    "plan_offline_3_standard_monthly_500m_v1", "plan_offline_4_standard_yearly_800m_v1", "plan_paid_yearly_v1"
+  ])("activates a scheduled %s alongside an existing allowance", async planId => {
+    const f = fixture();
+    if (!f.store.getPlan(planId)) {
+      f.store.createPlan({ ...phoneSignupFreePlan(start), id: planId, policy: f.store.getPlan(paidPlan)!.policy });
+    }
+    await f.consume(f.free, "signup", 1_000);
+    const scheduled = f.store.grantEntitlement({ subjectId: "subj_quota", planId,
+      periodKind: "one_off", periodStart: nextDay, periodEnd: end, now: start });
+    expect(f.store.entitlementAccessForSubject("subj_quota", nextDay)).toMatchObject({ entitlement: { id: scheduled.id } });
+    await f.consume(scheduled, "paid", 2_000, nextDay);
+    expect(await f.usage(scheduled, nextDay)).toMatchObject({ day: { used: 2_000 },
+      freeAllowance: { entitlementId: f.free.id, total: { used: 1_000 } } });
+  });
+
+  it("preserves Free on an offline live card, splits at its cap and resumes Free after expiry", async () => {
+    const f = fixture();
+    const planId = "plan_offline_1_live_week_30m_v1";
+    const template = phoneSignupFreePlan(start);
+    f.store.createPlan({ ...template, id: planId, policy: { ...template.policy, tokensTotal: null, tokensPerMonth: 30_000 } });
+    const expiry = new Date(start.getTime() + 7 * 86_400_000);
+    const paid = f.event({ planId, periodKind: "one_off", periodEnd: expiry, replaceCurrent: true }).entitlement!;
+    await f.consume(paid, "live-card", 28_000);
+    expect(await f.usage(paid)).toMatchObject({ month: { used: 28_000 }, freeAllowance: { total: { used: 0 } } });
+    const id = await f.consume(paid, "overflow", 5_000);
+    expect(f.limiter.listReservations({ includeFinalized: true }).find(r => r.id === id))
+      .toMatchObject({ finalPaidTokens: 2_000, finalFreeTokens: 3_000 });
+    expect(f.store.entitlementAccessForSubject("subj_quota", expiry)).toMatchObject({ entitlement: { id: f.free.id } });
+    expect((await f.usage(f.free, expiry)).availableTokens).toBe(7_000);
+  });
+
   it.each([false, true])("waives terminal empty attempts without consuming Free or paid balances (paid=%s)", async paid => {
     const f = fixture();
     await f.consume(f.free, "baseline", 9_000);
@@ -135,30 +167,32 @@ describe("one-off Free and paid balances", () => {
     const f = fixture();
     await f.consume(f.free, "baseline", 9_000);
     const paid = f.event().entitlement!;
+    await f.consume(paid, "prior-paid", 49_000);
     const acquired = await f.acquire(paid, "recovered", 2_000);
     if (!acquired.ok) throw acquired.error;
     await f.limiter.finalize({ reservationId: acquired.reservationId, now: start,
       usage: { promptTokens: 1_900, completionTokens: 100, totalTokens: 2_000 },
       charge: { reason: "empty_response", exemptAttempts: [1],
         usage: { promptTokens: 1_400, completionTokens: 100, totalTokens: 1_500 } } });
-    expect(await f.usage(paid)).toMatchObject({ minute: { used: 2_000 }, day: { used: 500 }, month: { used: 500 },
-      freeAllowance: { total: { used: 10_000 } } });
+    expect(await f.usage(paid)).toMatchObject({ minute: { used: 51_000 }, day: { used: 50_000 }, month: { used: 50_000 },
+      freeAllowance: { total: { used: 9_500 } } });
   });
 
-  it("reconciles a provisional split into exhausted Free and paid balances", async () => {
+  it("corrects the Free share of a provisional split after the paid cap", async () => {
     const f = fixture();
     await f.consume(f.free, "baseline", 9_000);
     const paid = f.event().entitlement!;
+    await f.consume(paid, "prior-paid", 49_000);
     const acquired = await f.acquire({ ...paid, policySnapshot: { ...paid.policySnapshot, missingUsageCharge: "estimate" } }, "split", 2_000);
     if (!acquired.ok) throw acquired.error;
     const expired = new Date(start.getTime() + 301_000);
     await f.limiter.cleanupExpired(expired);
-    expect((await f.usage(paid, expired)).day.used).toBe(1_000);
+    expect(await f.usage(paid, expired)).toMatchObject({ day: { used: 50_000 }, freeAllowance: { total: { used: 10_000 } } });
     await f.limiter.finalize({ reservationId: acquired.reservationId, now: expired,
       usage: { promptTokens: 1_300, completionTokens: 200, totalTokens: 1_500 } });
     const usage = await f.usage(paid, expired);
-    expect(usage.day.used).toBe(500);
-    expect(usage.freeAllowance?.total?.used).toBe(10_000);
+    expect(usage.day.used).toBe(50_000);
+    expect(usage.freeAllowance?.total?.used).toBe(9_500);
   });
   it.each([false, true])("corrects expired usage without double-posting Free/paid windows (paid=%s)", async (paid) => {
     const f = fixture();
@@ -173,12 +207,10 @@ describe("one-off Free and paid balances", () => {
     await f.limiter.finalize({ reservationId: acquired.reservationId, now: expired,
       usage: { promptTokens: 600, completionTokens: 100, totalTokens: 700 } });
     const result = await f.usage(entitlement, expired);
-    if (paid) {
-      expect(result.day.used).toBe(0);
-      expect(result.freeAllowance?.total?.used).toBe(9_700);
-    } else expect(result.freeAllowance?.total?.used).toBe(9_700);
+    expect(result.day.used).toBe(paid ? 700 : 0);
+    expect(result.freeAllowance?.total?.used).toBe(paid ? 9_000 : 9_700);
     expect(f.store.database.prepare("SELECT final_free_tokens, final_total_tokens FROM token_reservations WHERE id=?")
-      .get(acquired.reservationId)).toMatchObject({ final_free_tokens: 700, final_total_tokens: 700 });
+      .get(acquired.reservationId)).toMatchObject({ final_free_tokens: paid ? 0 : 700, final_total_tokens: 700 });
   });
   it.each([false, true])("retains the one-off Free on purchase (replace_current=%s), splits a request and replays without resetting either balance", async (replaceCurrent) => {
     const f = fixture();
@@ -187,28 +219,26 @@ describe("one-off Free and paid balances", () => {
     const paid = purchase.entitlement!;
     expect(purchase.cancelledEntitlementIds).not.toContain(f.free.id);
     expect(f.store.getEntitlement(f.free.id)?.state).toBe("active");
-    const reservationId = await f.consume(paid, "after-purchase", 20_000);
-    // 10k of the request borrows the remaining one-off allowance; the rest is paid.
-    expect(await f.usage(paid)).toMatchObject({ minute: { used: 20_000 }, day: { used: 14_000 }, month: { used: 14_000 },
-      freeAllowance: { entitlementId: f.free.id, total: { used: 10_000, remaining: 0 } } });
+    expect((await f.usage(paid)).freeAllowance?.total).toMatchObject({ used: 4_000, remaining: 6_000 });
+    const reservationId = await f.consume(paid, "after-purchase", 52_000);
+    expect(await f.usage(paid)).toMatchObject({ minute: { used: 52_000 }, day: { used: 50_000 }, month: { used: 50_000 },
+      freeAllowance: { entitlementId: f.free.id, total: { used: 6_000, remaining: 4_000 } } });
     expect(f.store.database.prepare("SELECT final_total_tokens, final_free_tokens, final_paid_tokens FROM token_reservations WHERE id = ?").get(reservationId))
-      .toMatchObject({ final_total_tokens: 20_000, final_free_tokens: 6_000, final_paid_tokens: 14_000 });
+      .toMatchObject({ final_total_tokens: 52_000, final_free_tokens: 2_000, final_paid_tokens: 50_000 });
     await f.limiter.finalize({ reservationId, usage: { promptTokens: 999, completionTokens: 0, totalTokens: 999 }, now: start });
     expect(f.event({ replaceCurrent }).idempotentReplay).toBe(true);
-    expect((await f.usage(paid)).month.used).toBe(14_000);
+    expect((await f.usage(paid)).month.used).toBe(50_000);
     expect(f.store.entitlementAccessForSubject("subj_quota", start)).toMatchObject({ status: "active", entitlement: { id: paid.id } });
   });
 
   it("does not reset the one-off Free allowance across UTC midnight; paid period usage continues", async () => {
     const f = fixture();
     const paid = f.event().entitlement!;
-    await f.consume(paid, "day1", 20_000);
+    await f.consume(paid, "day1", 55_000);
     await f.consume(paid, "day2", 20_000, nextDay);
-    // Day 1 borrowed 10k free; day 2 gets no free tokens: the allowance never resets.
-    expect(await f.usage(paid, nextDay)).toMatchObject({ day: { used: 20_000 }, month: { used: 30_000 },
-      freeAllowance: { total: { used: 10_000, remaining: 0 } } });
-    expect(publicTokenUsage(await f.usage(paid, nextDay))).toMatchObject({ accounting_mode: "free_then_paid_v1",
-      free_allowance: { total: { used: 10_000 } } });
+    expect(publicTokenUsage(await f.usage(paid, nextDay))).toMatchObject({
+      plan_first: true, accounting_mode: "free_then_paid_v1", day: { used: 20_000 }, month: { used: 70_000 },
+      free_allowance: { total: { used: 5_000, remaining: 5_000 } } });
   });
 
   it("rejects a Free-only request that exceeds the remaining one-off allowance, not only a fully spent one", async () => {
@@ -243,12 +273,13 @@ describe("one-off Free and paid balances", () => {
   it("protects concurrent free reservations, releases failures and uses reported completion beyond the estimate", async () => {
     const f = fixture();
     const paid = f.event().entitlement!;
+    await f.consume(paid, "prior-paid", 40_000);
     const [a, b] = await Promise.all([f.acquire(paid, "concurrent-a", 8_000), f.acquire(paid, "concurrent-b", 8_000)]);
     if (!a.ok || !b.ok) throw new Error("reservation failed");
-    expect(await f.usage(paid)).toMatchObject({ day: { reserved: 6_000 }, freeAllowance: { total: { reserved: 10_000 } } });
+    expect(await f.usage(paid)).toMatchObject({ availableTokens: 4_000, day: { reserved: 10_000 }, freeAllowance: { total: { reserved: 6_000 } } });
     await f.limiter.finalize({ reservationId: a.reservationId, now: start });
     await f.limiter.finalize({ reservationId: b.reservationId, usage: { promptTokens: 8_000, completionTokens: 12_000, totalTokens: 20_000 }, now: start });
-    expect(await f.usage(paid)).toMatchObject({ day: { used: 10_000, reserved: 0 }, freeAllowance: { total: { used: 10_000, reserved: 0 } } });
+    expect(await f.usage(paid)).toMatchObject({ availableTokens: 0, day: { used: 50_000, reserved: 0 }, freeAllowance: { total: { used: 10_000, reserved: 0 } } });
   });
 
   it("shares Free reservations across an upgrade while a Free-only request is in flight", async () => {
@@ -257,20 +288,18 @@ describe("one-off Free and paid balances", () => {
     const paid = f.event().entitlement!;
     const next = await f.acquire(paid, "paid-after-upgrade", 8_000);
     if (!pending.ok || !next.ok) throw new Error("reservation failed");
-    expect(await f.usage(paid)).toMatchObject({ day: { reserved: 6_000 }, freeAllowance: { total: { reserved: 10_000 } } });
+    expect(await f.usage(paid)).toMatchObject({ day: { reserved: 8_000 }, freeAllowance: { total: { reserved: 8_000 } } });
     await f.limiter.finalize({ reservationId: next.reservationId, usage: { promptTokens: 8_000, completionTokens: 0, totalTokens: 8_000 }, now: start });
     await f.limiter.finalize({ reservationId: pending.reservationId, usage: { promptTokens: 8_000, completionTokens: 0, totalTokens: 8_000 }, now: start });
-    expect(await f.usage(paid)).toMatchObject({ day: { used: 6_000 }, freeAllowance: { total: { used: 10_000 } } });
+    expect(await f.usage(paid)).toMatchObject({ day: { used: 8_000 }, freeAllowance: { total: { used: 8_000 } } });
   });
 
   it("allows no free tokens after the one-off allowance is exhausted and rejects only requests requiring paid tokens", async () => {
     const f = fixture(10_000);
     const paid = f.event().entitlement!;
-    await f.consume(paid, "fill-month-1", 40_000);
+    await f.consume(paid, "fill-month-1", 60_000);
     await f.consume(paid, "fill-month-2", 40_000, nextDay);
     const thirdDay = new Date("2026-09-12T10:00:00Z");
-    // Free was fully borrowed on day 1 (10k); later days have no free tokens,
-    // but the paid day/month windows still allow requests.
     expect((await f.acquire(paid, "paid-still-works", 5_000, thirdDay)).ok).toBe(true);
     const freeOnly = await f.acquire(f.free, "free-only-exhausted", 1, thirdDay);
     expect(freeOnly.ok).toBe(false);
@@ -281,6 +310,7 @@ describe("one-off Free and paid balances", () => {
     const f = fixture();
     const paid = f.event().entitlement!;
     const before = new Date("2026-09-10T23:59:59Z");
+    await f.consume(paid, "prior-paid", 40_000);
     const a = await f.acquire(paid, "midnight", 20_000, before);
     if (!a.ok) throw a.error;
     await f.limiter.finalize({ reservationId: a.reservationId, usage: { promptTokens: 20_000, completionTokens: 0, totalTokens: 20_000 }, now: new Date("2026-09-11T00:00:01Z") });
@@ -485,9 +515,8 @@ describe("one-off Free and paid balances", () => {
 
   it.each(["day", "month"] as const)("rejects a paid %s reset while shared usage is pending, then preserves the late settlement", async (window) => {
     const f = fixture(10_000);
+    await f.consume(f.free, "before-reset", 4_000);
     const paid = f.event().entitlement!;
-    // Exhaust the one-off Free first so the pending request is paid-only.
-    await f.consume(paid, "spend-free", 20_000);
     await f.consume(paid, "settled-before-reset", 20_000);
     const pending = await f.acquire(paid, "pending-reset", 5_000);
     if (!pending.ok) throw pending.error;
@@ -502,14 +531,14 @@ describe("one-off Free and paid balances", () => {
       usage: { promptTokens: 5_000, completionTokens: 0, totalTokens: 5_000 }, now: start });
     await f.limiter.resetUsage(resetInput);
     expect(await f.usage(paid)).toMatchObject({ [window]: { used: 0 } });
-    expect((await f.usage(paid)).freeAllowance?.total?.used).toBe(10_000);
+    expect((await f.usage(paid)).freeAllowance?.total?.used).toBe(4_000);
   });
 
   it("reconciles nothing new for an already-settled request and keeps the one-off Free balance stable", async () => {
     const f = fixture();
     const paid = f.event().entitlement!;
     await f.consume(paid, "settled", 20_000);
-    expect(await f.usage(paid)).toMatchObject({ day: { used: 10_000 }, freeAllowance: { total: { used: 10_000 } } });
+    expect(await f.usage(paid)).toMatchObject({ day: { used: 20_000 }, freeAllowance: { total: { used: 0 } } });
     expect(f.store.database.prepare("SELECT COUNT(*) AS n FROM token_reservations WHERE finalized_at IS NULL").get())
       .toMatchObject({ n: 0 });
   });
@@ -527,13 +556,14 @@ describe("one-off Free and paid balances", () => {
   it("keeps users with unspent one-off Free out of the exhausted dashboard filter", async () => {
     const f = fixture(1_000_000);
     const paid = f.event().entitlement!;
-    await f.consume(paid, "dashboard-day1", 20_000);
-    await f.consume(paid, "dashboard-day2", 20_000, nextDay);
+    await f.consume(paid, "dashboard-day1", 50_000);
+    await f.consume(paid, "dashboard-day2", 50_000, nextDay);
     const thirdDay = new Date("2026-09-12T10:00:00Z");
     const dashboard = await buildQuotaDashboardData(f.store, { now: thirdDay });
     const entry = dashboard.users.find((item) => item.user.id === "subj_quota")!;
     const freeTotal = entry.token_usage?.free_allowance?.total;
-    expect(freeTotal?.used).toBe(40_000);
+    expect(entry.token_usage?.month.remaining).toBe(0);
+    expect(freeTotal?.used).toBe(0);
     expect(freeTotal?.remaining).toBeGreaterThan(0);
     expect(entry.quota_exhausted).toBe(false);
     expect(dashboard.summary.exhausted_users).toBe(0);
