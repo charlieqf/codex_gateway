@@ -15,6 +15,7 @@ export function publicTokenPolicy(policy: TokenLimitPolicy) {
 export function publicTokenUsage(usage: TokenUsageSnapshot) {
   return {
     source: usage.source,
+    ...(usage.availableTokens !== undefined ? { available_tokens: usage.availableTokens } : {}),
     minute: publicTokenWindow(usage.minute),
     day: publicTokenWindow(usage.day),
     month: publicTokenWindow(usage.month),

@@ -185,7 +185,7 @@ import {
   toolLoopGuardAssessmentFailed,
   toolLoopGuardNotAssessed
 } from "./services/tool-loop-shadow.js";
-import { resolveEntitlementAccessForChat } from "./services/entitlement-access.js";
+import { chatEntitlementError, resolveEntitlementAccessForChat } from "./services/entitlement-access.js";
 import { canFailoverNativeError, nativeFailoverEnabled } from "./services/native-tool-failover.js";
 import { emptyResponseCharge } from "./services/empty-response-policy.js";
 import { VisionRequestRecovery, visionRecoveryRequestHeader } from "./services/vision-request-recovery.js";
@@ -1349,6 +1349,8 @@ export function buildGateway(options: GatewayOptions = {}) {
           ? await tokenBudgetLimiter
               .getCurrentUsage({
                 subjectId: subject.id,
+                // Keep validation and usage details available even when chat would reject this credential.
+                scope: credential.id && !chatEntitlementError(access, scope, requireEntitlement) ? scope : undefined,
                 entitlementId: activeEntitlement?.id ?? null,
                 entitlementPeriodStart: activeEntitlement?.periodStart ?? null,
                 entitlementPeriodEnd: activeEntitlement?.periodEnd ?? null,

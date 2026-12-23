@@ -57,6 +57,7 @@ describe("permanent Token grants", () => {
     expect(f.grant({ tokens: 12345 }).wallet.balanceTokens).toBe(12345);
     expect(f.grant({ idempotencyKey: "topup:1", externalEventId: "topup:1", externalOrderId: "ORDER-1", eventType: "topup", tokens: 77 }).wallet.balanceTokens).toBe(12422);
     const { tokenCredits, ...usage } = await f.limiter.getCurrentUsage(f.usageInput(f.free));
+    expect(usage).not.toHaveProperty("availableTokens");
     expect(JSON.stringify({ ent: f.store.listEntitlements({ subjectId: "credit-user" }),
       keys: f.store.listAccessCredentials({ subjectId: "credit-user" }), usage })).toBe(snapshot);
     expect(tokenCredits?.balanceTokens).toBe(12422);
@@ -190,7 +191,9 @@ describe("credit reservation and settlement", () => {
     const a = await f.acquire(f.free, "concurrent-a", 1600);
     if (!a.ok) throw a.error;
     expect(f.wallet()).toMatchObject({ reservedTokens: 600, availableTokens: 400 });
-    expect((await f.limiter.getCurrentUsage(f.usageInput(f.free))).freeAllowance?.total?.reserved).toBe(1000);
+    expect(await f.limiter.getCurrentUsage({ ...f.usageInput(f.free), scope: "code" })).toMatchObject({
+      availableTokens: 400, freeAllowance: { total: { reserved: 1000 } }
+    });
     expect(await f.acquire(f.free, "concurrent-b", 401)).toMatchObject({ ok: false });
     const b = await f.acquire(f.free, "concurrent-b", 400); if (!b.ok) throw b.error;
     expect(f.wallet().availableTokens).toBe(0);

@@ -47,7 +47,7 @@ function fixture(freeTotal = 10_000) {
     return acquired.reservationId;
   }
   function usage(entitlement: Entitlement, now = start) {
-    return limiter.getCurrentUsage({ subjectId: "subj_quota", entitlementId: entitlement.id,
+    return limiter.getCurrentUsage({ subjectId: "subj_quota", scope: "code", entitlementId: entitlement.id,
       entitlementPeriodStart: entitlement.periodStart, entitlementPeriodEnd: entitlement.periodEnd, policy: entitlement.policySnapshot, now });
   }
   return { store, free, limiter, event, acquire, consume, usage };
@@ -57,11 +57,11 @@ describe("operator gift allowance", () => {
   const giftPlanId = "plan_gift_once_fixture_v1";
   const month = new Date("2026-10-11T10:00:00Z");
   // Mirrors production: a gift granted with --replace after the signup Free.
-  function withGift(total = 30_000) {
+  function withGift(total = 30_000, now = nextDay) {
     const f = fixture();
     const template = phoneSignupFreePlan(start);
     f.store.createPlan({ ...template, id: giftPlanId, displayName: "Gift fixture", policy: { ...template.policy, tokensTotal: total } });
-    const gift = f.store.grantEntitlement({ subjectId: "subj_quota", planId: giftPlanId, periodKind: "unlimited", replace: true, now: nextDay });
+    const gift = f.store.grantEntitlement({ subjectId: "subj_quota", planId: giftPlanId, periodKind: "unlimited", replace: true, now });
     return { ...f, gift };
   }
 
@@ -79,6 +79,18 @@ describe("operator gift allowance", () => {
     // 25k of the gift remains and is spent before the paid balance.
     expect(await f.usage(paid, nextDay)).toMatchObject({ day: { used: 5_000 },
       freeAllowance: { entitlementId: f.gift.id, total: { used: 30_000, remaining: 0 } } });
+  });
+
+  it.each(["a_signup", "z_signup"])("keeps the replacement gift when grant timestamps tie (old id %s)", async id => {
+    const f = withGift(30_000, start);
+    // Force both sort orders relative to the random ent_* gift ID.
+    f.store.database.prepare("UPDATE entitlements SET id = ? WHERE id = ?").run(id, f.free.id);
+    const paid = f.event().entitlement!;
+    expect(f.store.getEntitlement(id)).toMatchObject({ state: "cancelled", cancelledReason: "replaced" });
+    expect(await f.usage(paid)).toMatchObject({ availableTokens: 80_000, freeAllowance: { entitlementId: f.gift.id } });
+    await f.consume(paid, "spend-gift", 31_000);
+    expect(await f.usage(paid)).toMatchObject({ availableTokens: 49_000, day: { used: 1_000 },
+      freeAllowance: { total: { used: 30_000 } } });
   });
 
   it("survives cancellation of the paid membership", () => {
@@ -201,6 +213,7 @@ describe("one-off Free and paid balances", () => {
 
   it("rejects a Free-only request that exceeds the remaining one-off allowance, not only a fully spent one", async () => {
     const f = fixture(1_000);
+    expect((await f.usage(f.free)).availableTokens).toBe(1_000);
     const overSpill = await f.acquire(f.free, "overshoot", 50_000);
     expect(overSpill.ok).toBe(false);
     if (!overSpill.ok) {
@@ -209,6 +222,7 @@ describe("one-off Free and paid balances", () => {
     }
     // A request that fits the remainder still succeeds.
     expect((await f.acquire(f.free, "fits", 1_000)).ok).toBe(true);
+    expect((await f.usage(f.free)).availableTokens).toBe(0);
   });
 
   it("rejects a Free-only request with free_quota_exhausted and no retry hint once the one-off allowance is spent", async () => {

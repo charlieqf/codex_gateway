@@ -151,6 +151,8 @@ export interface CleanupResult {
 
 export interface GetUsageInput {
   subjectId: string;
+  /** Supply the admitted credential scope to include its spendable balance. */
+  scope?: Scope;
   entitlementId?: string | null;
   entitlementPeriodStart?: Date | null;
   entitlementPeriodEnd?: Date | null;
@@ -173,6 +175,8 @@ export interface ResetUsageResult {
 
 export interface TokenUsageSnapshot {
   source: "entitlement" | "subject";
+  /** Cumulative capacity after reservations. Null means unlimited, absent means unknown. */
+  availableTokens?: number | null;
   minute: WindowSnapshot;
   day: WindowSnapshot;
   month: WindowSnapshot;

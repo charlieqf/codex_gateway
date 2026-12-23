@@ -47,9 +47,10 @@ export function activeFreeAllowance(db: DatabaseSync, subjectId: string, now: Da
  * allowance is the only source of free tokens.
  */
 export function recoverReplacedFreeAllowance(db: DatabaseSync, subjectId: string, now: Date): void {
+  // A replacement can share the signup timestamp. Break ties by insertion order, not random grant IDs.
   const row = db.prepare(`SELECT ${entitlementColumns} FROM entitlements
     WHERE subject_id = ? AND (${freePlanSql})
-    ORDER BY created_at DESC, id DESC LIMIT 1`).get(subjectId);
+    ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(subjectId);
   if (!row) return;
   const existing = rowToEntitlement(row);
   if (existing.state === "cancelled" && existing.cancelledReason === "replaced") {

@@ -177,7 +177,8 @@ describe("shop trial orders", () => {
     const last = await acquire("last", 600_000, new Date("2026-09-30T23:59:59Z"));
     if (!last.ok) throw last.error;
     const next = new Date("2026-10-01T00:00:00Z");
-    expect(publicTokenUsage(await limiter.getCurrentUsage({...budget, now: next}))).toMatchObject({
+    expect(publicTokenUsage(await limiter.getCurrentUsage({...budget, scope: "code", now: next}))).toMatchObject({
+      available_tokens: 0,
       total: {limit: 30_000_000, used: 29_400_000, reserved: 600_000, remaining: 0,
         window_start: start.toISOString(), window_end: receipt.period_end}
     });
@@ -205,11 +206,16 @@ describe("shop trial orders", () => {
     const acquire = (requestId: string, tokens: number, daily: number | null = null) => limiter.acquire({...budget,
       policy: {...budget.policy, tokensPerDay: daily}, requestId, credentialId: backing.record.id,
       estimatedPromptTokens: tokens, scope: "code", provider: null, upstreamAccountId: null});
+    const current = () => limiter.getCurrentUsage({...budget, scope: "code", policy: {...budget.policy, tokensPerDay: 60}});
+    expect(await current()).toMatchObject({availableTokens: 60, total: {remaining: 100}});
     expect(await acquire("over", 101)).toMatchObject({ok: false, limitKind: "token_total"});
     f.store.grantTokenCredits({subjectId: subject.id, idempotencyKey: "weekly-credit", provider: "test",
       externalEventId: "weekly-credit", eventType: "gift", tokens: 5, reason: "fixture", now});
+    expect((await current()).availableTokens).toBe(65);
+    expect(await acquire("over-with-credit", 66, 60)).toMatchObject({ok: false, limitKind: "token_total"});
     const result = await acquire("split", 65, 60);
     if (!result.ok) throw result.error;
+    expect(await current()).toMatchObject({availableTokens: 0, total: {remaining: 40}});
     await limiter.finalize({reservationId: result.reservationId, usage: {promptTokens: 65, completionTokens: 0, totalTokens: 65}, now});
     expect(await limiter.getCurrentUsage(budget)).toMatchObject({
       total: {limit: 100, used: 60, remaining: 40}, tokenCredits: {chargedTokens: 5}

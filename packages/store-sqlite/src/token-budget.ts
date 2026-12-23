@@ -244,14 +244,9 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
         return { ok: true, reservationId: existing.id };
       }
 
-      const primary = entitlementId ? getEntitlement(this.db, entitlementId) : null;
-      const trial = this.trialTotal(primary, now, policy.tokensTotal);
-      const free = this.freeAllowanceFor(input, primary, now);
+      const { trial, free, primaryIsOnceFree, credits } = this.budgetSources(input, now);
       const freeWindows = windowBoundaries(now);
       const freeTotalLimit = free?.policySnapshot.tokensTotal ?? null;
-      // A request whose entitlement IS the one-off Free allowance spends that
-      // lifetime window directly; a paid request borrows from it first.
-      const primaryIsOnceFree = primary !== null && primary.id === free?.id && freeTotalLimit !== null;
       const freeRemaining = free
         ? (freeTotalLimit !== null
             ? this.windowRemaining(input.subjectId, free.id, "period", free.periodStart, freeTotalLimit, now)
@@ -259,7 +254,6 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
                 freeWindows.day, freeWindows.month, now))
         : 0;
       const freeReserved = free ? Math.min(reservedTokens, freeRemaining) : 0;
-      const credits = findCreditWallet(this.db, input.subjectId, now);
       let creditReserved = 0;
       if (credits) {
         const paidCapacity = primaryIsOnceFree ? 0 : this.remainingPeriodicTokens(input.subjectId, entitlementId,
@@ -284,7 +278,7 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
 
       // Free-only access has no paid capacity: admission must fit the lifetime
       // allowance plus any independent credits. Neither balance resets daily.
-      if (free && freeTotalLimit !== null && entitlementId === free.id && freeRemaining + (credits?.availableTokens ?? 0) < reservedTokens) {
+      if (primaryIsOnceFree && freeTotalLimit !== null && freeRemaining + (credits?.availableTokens ?? 0) < reservedTokens) {
         return tokenRejection("token_total",
           credits ? "Free token allowance and additional Token credits are insufficient for this request." :
             "Free token allowance exhausted: purchase a monthly or yearly plan to continue.",
@@ -474,17 +468,20 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
   }
 
   async getCurrentUsage(input: GetUsageInput): Promise<TokenUsageSnapshot> {
-    this.renewLiveReservations(input.now ?? new Date());
-    const policy = validateTokenPolicy(input.policy);
     const now = input.now ?? new Date();
-    const windows = this.paidWindowBoundaries(input, now);
-    const primary = input.entitlementId ? getEntitlement(this.db, input.entitlementId) : null;
-    const trial = this.trialTotal(primary, now, policy.tokensTotal);
-    const free = this.freeAllowanceFor(input, primary, now);
-    const freeWindows = windowBoundaries(now);
-    const credits = findCreditWallet(this.db, input.subjectId, now);
+    this.renewLiveReservations(now);
+    if (input.scope === undefined || this.db.isTransaction) return this.readCurrentUsage(input, now);
+    // Keep the wallet, settled usage and live reservations on one SQLite snapshot.
+    return runInTransaction(this.db, "BEGIN", () => this.readCurrentUsage(input, now));
+  }
 
-    return {
+  private readCurrentUsage(input: GetUsageInput, now: Date): TokenUsageSnapshot {
+    const policy = validateTokenPolicy(input.policy);
+    const windows = this.paidWindowBoundaries(input, now);
+    const { trial, free, primaryIsOnceFree, credits } = this.budgetSources(input, now);
+    const freeWindows = windowBoundaries(now);
+
+    const usage: TokenUsageSnapshot = {
       ...(credits ? { tokenCredits: credits } : {}),
       ...(trial ? { total: trial } : {}),
       source: input.entitlementId ? "entitlement" : "subject",
@@ -527,6 +524,16 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
         now
       )
     };
+    if (input.scope !== undefined) {
+      const allowance = usage.freeAllowance;
+      const freeRemaining = allowance
+        ? allowance.total?.remaining ?? periodicCapacity(allowance.day.remaining, allowance.month.remaining)
+        : 0;
+      const paidRemaining = primaryIsOnceFree ? 0 : periodicCapacity(usage.day.remaining, usage.month.remaining, trial?.remaining);
+      const available = freeRemaining + paidRemaining + (credits?.availableTokens ?? 0);
+      usage.availableTokens = available === Infinity ? null : available;
+    }
+    return usage;
   }
 
   async resetUsage(input: ResetUsageInput): Promise<ResetUsageResult> {
@@ -928,6 +935,16 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
     return row ?? null;
   }
 
+  private budgetSources(input: GetUsageInput, now: Date) {
+    const primary = input.entitlementId ? getEntitlement(this.db, input.entitlementId) : null;
+    const free = this.freeAllowanceFor(input, primary, now);
+    // A one-off Free grant used directly has no separate paid capacity.
+    const primaryIsOnceFree = free !== null && free.id === input.entitlementId && free.policySnapshot.tokensTotal !== null;
+    const trial = this.trialTotal(primary, now, input.policy.tokensTotal);
+    const credits = findCreditWallet(this.db, input.subjectId, now);
+    return { trial, free, primaryIsOnceFree, credits };
+  }
+
   private trialTotal(primary: Entitlement | null, now: Date, effectiveLimit?: number | null) {
     if (primary?.planId !== trialPlanId || primary.policySnapshot.tokensTotal === null) return null;
     const limit = Math.min(primary.policySnapshot.tokensTotal, effectiveLimit ?? Infinity);
@@ -974,11 +991,11 @@ export class SqliteTokenBudgetLimiter implements TokenBudgetLimiter {
 
   private remainingPeriodicTokens(subjectId: string, entitlementId: string | null, policy: TokenLimitPolicy,
     day: Date | string, month: Date | string, now: Date, totalRemaining = Infinity): number {
-    return Math.max(0, Math.min(totalRemaining, ...([
-      ["day", day, policy.tokensPerDay], ["month", month, policy.tokensPerMonth]
-    ] as const).map(([kind, start, limit]) => limit === null ? Infinity : limit -
-      this.windowUsed(subjectId, entitlementId, kind, start) -
-      this.activeReserved(subjectId, entitlementId, kind, start, now))));
+    const remaining = (kind: "day" | "month", start: Date | string, limit: number | null) =>
+      limit === null ? null : limit - this.windowUsed(subjectId, entitlementId, kind, start) -
+        this.activeReserved(subjectId, entitlementId, kind, start, now);
+    return periodicCapacity(remaining("day", day, policy.tokensPerDay),
+      remaining("month", month, policy.tokensPerMonth), totalRemaining);
   }
 
   /** Remaining capacity of a non-rolling window, e.g. a one-off Free allowance. */
@@ -1534,6 +1551,10 @@ function reservationColumns(): string {
     "max_total_tokens_per_request",
     "over_request_limit"
   ].join(", ");
+}
+
+function periodicCapacity(day: number | null, month: number | null, total = Infinity): number {
+  return Math.max(0, Math.min(day ?? Infinity, month ?? Infinity, total));
 }
 
 function entitlementPeriodWindow(input: {

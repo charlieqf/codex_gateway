@@ -66,7 +66,7 @@ it.each(["rollover", "refund"])("reports consecutive monthly renewals, replay an
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
       entitlement: { state: "active", period_kind: "monthly", period_start: from, period_end: to, scheduled_paid_period_count: count },
-      token_usage: { month: { used } }
+      token_usage: { available_tokens: 100_000 - used, month: { used } }
     });
   };
 
