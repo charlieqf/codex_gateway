@@ -1,5 +1,9 @@
 # System Status
 
+## Plan-first Token accounting (2026-12-23 Beijing)
+
+At 19:48 R760 deployed Gateway `e6405fb` with schema 56. Eligible plans now spend their available capacity before lifetime allowances and additional credits. Desktop can read `token_usage.plan_first` in [the credential response](../consumer-technical-guide.md#desktop-额度展示与扣费顺序). A public request charged 100 tokens to the weekly card and 92 to the gift. [Release verification](../archive/operations/plan-first-2026-12-23.md)
+
 ## Current credential token balance (2026-12-23 Beijing)
 
 At 08:21 R760 deployed Gateway `dcd2abc` with schema 56. `GET /gateway/credentials/current` now reports `token_usage.available_tokens` when the spendable balance is known. A public model call reduced the test balance from 500,000 to 499,831 tokens, matching the settled charge. The first attempt rolled back after a packaging permission error. Public health recovered in 19.57 seconds on rollback and 11.34 seconds on the successful cutover. [Release verification](../archive/operations/credential-token-balance-2026-12-23.md)
