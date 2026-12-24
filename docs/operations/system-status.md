@@ -1,5 +1,9 @@
 # System Status
 
+## SMS activation of reserved plans (2026-12-24 Beijing)
+
+At 16:47 R760 deployed Gateway `0473250` with schema 57. Operators can [reserve a livestream card or internal plan by phone](./phone-plan-reservations.zh-CN.md). The period starts on verified signup or account linking. [Release checks](../archive/operations/phone-plan-reservations-2026-12-24.md)
+
 ## Plan-first Token accounting (2026-12-23 Beijing)
 
 At 19:48 R760 deployed Gateway `e6405fb` with schema 56. Eligible plans now spend their available capacity before lifetime allowances and additional credits. Desktop can read `token_usage.plan_first` in [the credential response](../consumer-technical-guide.md#desktop-额度展示与扣费顺序). A public request charged 100 tokens to the weekly card and 92 to the gift. [Release verification](../archive/operations/plan-first-2026-12-23.md)
