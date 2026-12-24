@@ -5,7 +5,6 @@ import {
   billingTrialProvider,
   minimumTokensPerMinute,
   type BillingTrialOrder,
-  type TrialDuration,
   type AccessCredentialRecord,
   type ApplyBillingEntitlementEventInput,
   type ApplyBillingEntitlementEventResult,
@@ -28,6 +27,7 @@ import { insertTransitionAudit } from "./entitlement-audit.js";
 import * as entitlementQueries from "./entitlement-queries.js";
 import {
   assertEntitlementTransition,
+  cardPeriodEnd,
   entitlementTransitionAuditAction
 } from "./entitlement-rules.js";
 import * as plansStore from "./plans.js";
@@ -82,17 +82,6 @@ export function activatePendingTrials(db: DatabaseSync, phoneHash: string, subje
   return applied;
 }
 
-// The shop sells calendar months in China. Clamp the day before converting back to UTC.
-function trialPeriodEnd(start: Date, duration: TrialDuration): Date {
-  if (duration === "1w") return new Date(start.getTime() + 7 * 86_400_000);
-  const chinaOffset = 8 * 3_600_000;
-  const local = new Date(start.getTime() + chinaOffset);
-  const day = local.getUTCDate();
-  local.setUTCMonth(local.getUTCMonth() + (duration === "1m" ? 1 : 3) + 1, 0);
-  local.setUTCDate(Math.min(day, local.getUTCDate()));
-  return new Date(local.getTime() - chinaOffset);
-}
-
 function prepareTrialPeriod(db: DatabaseSync, input: ApplyBillingEntitlementEventInput, order: BillingTrialOrder, now: Date) {
   const current = activeAndMaybePausedEntitlements(db, input.subjectId, true).filter(entitlement => !isFreeAllowance(entitlement));
   const scheduled = scheduledEntitlements(db, input.subjectId);
@@ -114,7 +103,7 @@ function prepareTrialPeriod(db: DatabaseSync, input: ApplyBillingEntitlementEven
   input.planId = trialPlanId;
   input.eventType = current.length ? "renew" : "purchase";
   input.periodStart = start;
-  input.periodEnd = trialPeriodEnd(start, order.duration);
+  input.periodEnd = cardPeriodEnd(start, order.duration);
 }
 
 export function apply(

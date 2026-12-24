@@ -39,6 +39,27 @@ export type BillingTrialOrder = {
 );
 
 export type TrialOrderStatus = "pending" | "applied" | "conflict";
+export type ReservationDuration = TrialDuration | "6m";
+export interface PlanReservationInput {
+  reservationId: string;
+  phoneHash: string;
+  phoneTail: string;
+  planId: string;
+  duration: ReservationDuration;
+}
+export interface PlanReservationRecord {
+  reservation_id: string;
+  phone_tail: string;
+  plan_id: string;
+  duration: ReservationDuration;
+  status: TrialOrderStatus;
+  registered_at: string;
+  processed_at: string | null;
+  subject_id: string | null;
+  entitlement_id: string | null;
+  period_start: string | null;
+  period_end: string | null;
+}
 export interface TrialOrderRecord {
   order_id: string;
   phone_tail: string | null;
@@ -282,6 +303,8 @@ export interface DisableBillingSubjectResult extends BillingSubjectDetails {
 }
 
 export interface BillingAdminStore extends TokenCreditStore {
+  reservePlan(input: PlanReservationInput, now: Date): PlanReservationRecord & {idempotent_replay: boolean};
+  getPlanReservation(id: string): PlanReservationRecord | null;
   registerBillingTrialOrder(order: BillingTrialOrder, phoneHash: string, phoneTail: string, now: Date): TrialOrderRecord & {idempotent_replay: boolean};
   queryBillingTrialOrders(query: TrialOrderQuery): TrialOrderList;
   queryBillingTrialSignupUsers(query: TrialOrderQuery): TrialSignupUserPage;

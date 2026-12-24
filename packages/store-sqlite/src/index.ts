@@ -10,6 +10,7 @@ import * as adminAudit from "./admin-audit.js";
 import * as billingAdminTokens from "./billing-admin-tokens.js";
 import * as billingEvents from "./billing-events.js";
 import * as trialOrders from "./billing-trial-orders.js";
+import * as planReservations from "./billing-plan-reservations.js";
 import * as tokenCredits from "./token-credits.js";
 import type { GrantTokenCreditsInput } from "@codex-gateway/core";
 import * as billingSubjects from "./billing-subjects.js";
@@ -55,6 +56,7 @@ import {
   type BillingEventListResult,
   type BillingEventRecord,
   type BillingTrialOrder,
+  type PlanReservationInput,
   type TrialOrderQuery,
   type BillingUsageReportInput,
   type BillingUsageReportResult,
@@ -390,6 +392,12 @@ export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditSto
     return adminAudit.list(this.db, input);
   }
 
+  reservePlan(input: PlanReservationInput, now: Date) {
+    return planReservations.register(this.db, input, now);
+  }
+  getPlanReservation(id: string) {
+    return planReservations.get(this.db, id);
+  }
   registerBillingTrialOrder(order: BillingTrialOrder, phoneHash: string, phoneTail: string, now: Date) {
     return trialOrders.register(this.db, order, phoneHash, phoneTail, now);
   }

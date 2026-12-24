@@ -1367,6 +1367,21 @@ export function migrateGatewaySchema(db: DatabaseSync, logger?: SqliteStoreLogge
       PRIMARY KEY(grant_id, call_id)
     );
   `, logger);
+  if (tableExists(db, "billing_trial_orders")) applyMigration(db, 57, `
+    CREATE TABLE billing_plan_reservations (
+      reservation_id TEXT PRIMARY KEY NOT NULL,
+      phone_hash TEXT NOT NULL,
+      phone_tail TEXT NOT NULL,
+      plan_id TEXT NOT NULL REFERENCES plans(id),
+      duration TEXT NOT NULL CHECK(duration IN ('1w','1m','3m','6m')),
+      registered_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','applied','conflict')),
+      processed_at TEXT,
+      subject_id TEXT REFERENCES subjects(id),
+      entitlement_id TEXT UNIQUE REFERENCES entitlements(id)
+    );
+    CREATE UNIQUE INDEX idx_pending_plan_phone ON billing_plan_reservations(phone_hash) WHERE status='pending';
+  `, logger);
 }
 
 export function migrateClientEventsSchema(db: DatabaseSync): void {

@@ -15,7 +15,7 @@ import {
   type Subject
 } from "@codex-gateway/core";
 import * as subjects from "./subjects.js";
-import { activatePendingTrials } from "./billing-events.js";
+import { activatePendingPhoneGrants } from "./billing-plan-reservations.js";
 import * as phoneAuth from "./phone-auth.js";
 import * as adminAudit from "./admin-audit.js";
 import { runInTransaction } from "./sql.js";
@@ -151,7 +151,7 @@ function enrollLinkedSubject(
   // Runtime validation happened before contact changes; every write below rolls back together.
   if (!subject.phoneNumber) subjects.update(db,subject.id,{phoneNumber:phone});
   phoneAuth.enrollExistingIdentityInTransaction(db,enrollment);
-  if (options.smsVerified) activatePendingTrials(db, enrollment.phoneHash, subject.id, "existing", enrollment.now);
+  if (options.smsVerified) activatePendingPhoneGrants(db, enrollment.phoneHash, subject.id, "existing", enrollment.now);
   if (!subject.phoneNumber) phoneAuth.recordAudit(db, {
     requestId:input.requestId,action:"prepare_identity",phoneHash:enrollment.phoneHash,
     subjectId:subject.id,sessionId:null,authMethod:null,outcome:"ok",

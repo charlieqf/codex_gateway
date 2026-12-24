@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defaultFeaturePolicy, decryptSecret, encryptSecret, issueAccessCredential, issueUnifiedClientKey, phoneSignupFreePlan, phoneSignupFreePlanId, publicTokenUsage, type Subject } from "@codex-gateway/core";
+import { defaultFeaturePolicy, defaultImageGenerationFeaturePolicy, decryptSecret, encryptSecret, issueAccessCredential, issueUnifiedClientKey, phoneSignupFreePlan, phoneSignupFreePlanId, publicTokenUsage, type Subject } from "@codex-gateway/core";
 import { createSqliteStore, SqliteTokenBudgetLimiter } from "@codex-gateway/store-sqlite";
 import { registerBillingAdminRoutes, type BillingAdminRouteOptions } from "./billing-admin.js";
 import { PhoneAuthService, phoneAuthGatewayOrigin } from "./services/phone-auth-service.js";
@@ -81,6 +81,87 @@ function fixture() {
   cleanups.push(async () => { await app.close(); store.close(); });
   return { app, store, createUser, disableUser, routeOptions, resolve, create, seed, pay, phoneAuth };
 }
+
+describe("phone plan reservations", () => {
+  const url = "/gateway/admin/billing/v1/plan-reservations";
+  const headers = {authorization: `Bearer ${adminToken}`};
+  const card = {reservation_id: "live-card-1", phone: "13800138000", plan_id: "plan_offline_1_live_week_30m_v1", duration: "1w"};
+  function setup() {
+    const f = fixture();
+    f.store.createPlan({id: card.plan_id, displayName: "Live week", scopeAllowlist: ["code"], now,
+      policy: {...f.store.getPlan("plan_test")!.policy, tokensPerMonth: 30_000_000},
+      featurePolicy: {capabilities: ["chat", "tools", "image_generation"], imageGeneration: defaultImageGenerationFeaturePolicy()}});
+    const reserve = (changes = {}) => f.app.inject({method: "POST", url, headers, payload: {...card, ...changes}});
+    const read = async () => (await f.app.inject({method: "GET", url: url + "/" + card.reservation_id, headers})).json();
+    return {...f, reserve, read};
+  }
+
+  it("activates the original plan once at SMS signup, without consuming days or creating a shop order", async () => {
+    const f = setup();
+    expect((await f.reserve()).json()).toMatchObject({status: "pending", period_start: null, subject_id: null, idempotent_replay: false});
+    expect((await f.reserve({phone: "+86" + card.phone})).json().idempotent_replay).toBe(true);
+    expect(f.store.listSubjects()).toHaveLength(0);
+    expect(f.store.listUnifiedClientKeys()).toHaveLength(0);
+    expect(f.createUser).not.toHaveBeenCalled();
+    expect((await f.resolve("card-user")).json().status).toBe("create_ready");
+    expect((await f.read()).status).toBe("pending");
+    const start = new Date("2026-09-29T07:12:23.000Z");
+    f.routeOptions.now = () => start;
+    const subjectId = (await f.create("card-user")).json().subject.id;
+    const receipt = await f.read();
+    expect(receipt).toMatchObject({status: "applied", subject_id: subjectId, plan_id: card.plan_id,
+      period_start: start.toISOString(), period_end: "2026-10-06T07:12:23.000Z"});
+    expect((await f.reserve()).json()).toMatchObject({...receipt, idempotent_replay: true});
+    expect((await f.resolve("card-user")).json().status).toBe("linked");
+    const grants = f.store.listEntitlements({subjectId});
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({id: receipt.entitlement_id, planId: card.plan_id,
+      policySnapshot: {tokensPerMonth: 30_000_000, tokensPerDay: null},
+      featurePolicySnapshot: {capabilities: ["chat", "tools", "image_generation"], imageGeneration: {enabled: true}}});
+    expect(f.store.queryBillingTrialOrders({limit: 10}).summary.orders).toBe(0);
+    expect(f.store.entitlementAccessForSubject(subjectId, new Date(receipt.period_end)).status).toBe("expired");
+  });
+
+  it.each([
+    ["plan_offline_2_live_month_200m_v1", "1m", "2027-02-28T15:00:00.000Z"],
+    ["plan_internal_high_quota_image_v1", "6m", "2027-07-31T15:00:00.000Z"]
+  ])("starts %s at verified signup and clamps calendar months", async (planId, duration, end) => {
+    const f = setup();
+    f.store.createPlan({...f.store.getPlan(card.plan_id)!, id: planId, now});
+    expect((await f.reserve({plan_id: planId, duration})).statusCode).toBe(200);
+    f.routeOptions.now = () => new Date("2027-01-31T15:00:00.000Z");
+    expect((await f.create("calendar", "signup:calendar", card.phone)).statusCode).toBe(200);
+    expect(await f.read()).toMatchObject({status: "applied", plan_id: planId, period_end: end});
+  });
+
+  it("rejects invalid terms, mismatched retries and duplicate pending cards and preserves existing rights", async () => {
+    const f = setup();
+    expect((await f.app.inject({method: "POST", url, payload: card})).statusCode).toBe(401);
+    expect((await f.reserve({duration: "1m"})).statusCode).toBe(400);
+    expect((await f.reserve({plan_id: "plan_paid_monthly_v1"})).statusCode).toBe(400);
+    expect((await f.reserve()).statusCode).toBe(200);
+    expect((await f.reserve({phone: "13900139000"})).statusCode).toBe(409);
+    expect((await f.reserve({reservation_id: "different"})).statusCode).toBe(409);
+    const {subject} = f.seed();
+    const paid = f.pay(subject.id);
+    expect((await f.resolve("existing-card")).json().status).toBe("linked");
+    expect(await f.read()).toMatchObject({status: "conflict", entitlement_id: null, subject_id: subject.id});
+    expect(f.store.listEntitlements({subjectId: subject.id})).toEqual([paid]);
+  });
+
+  it("restores pending status on signup rollback and grants once on retry", async () => {
+    const f = setup();
+    await f.reserve();
+    await f.resolve("retry-card");
+    f.store.database.exec("CREATE TRIGGER fail_card BEFORE INSERT ON phone_auth_identities BEGIN SELECT RAISE(ABORT, 'failure'); END");
+    expect((await f.create("retry-card")).statusCode).toBe(503);
+    expect(await f.read()).toMatchObject({status: "pending", subject_id: null, entitlement_id: null});
+    f.store.database.exec("DROP TRIGGER fail_card");
+    expect((await f.create("retry-card")).statusCode).toBe(200);
+    expect((await f.read()).status).toBe("applied");
+    expect(f.store.listEntitlements()).toHaveLength(1);
+  });
+});
 
 describe("shop trial orders", () => {
   const url = "/gateway/admin/billing/v1/trial-orders";

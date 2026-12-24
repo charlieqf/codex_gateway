@@ -212,6 +212,38 @@ export function registerBillingAdminRoutes(
     preflight: (request, reply) => billingRoutePreflight(request, reply, options),
     sendError: (request, reply, error) => sendBillingError(request, reply, toBillingGatewayError(error)),
     securityHeaders: billingSecurityHeaders });
+  app.post("/gateway/admin/billing/v1/plan-reservations", billingRouteOptions(), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    try {
+      const body = request.body;
+      if (!hasExactObjectKeys(body, ["reservation_id", "phone", "plan_id", "duration"])) {
+        throw invalidRequest("Expected reservation_id, phone, plan_id and duration.");
+      }
+      const {reservation_id: reservationId, plan_id: planId, duration} = body;
+      const phone = typeof body.phone === "string" && normalizeMainlandChinaPhone(body.phone);
+      if (!phone || typeof reservationId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(reservationId) ||
+          typeof planId !== "string" || (duration !== "1w" && duration !== "1m" && duration !== "3m" && duration !== "6m")) {
+        throw invalidRequest("Invalid plan reservation.");
+      }
+      if (!options.billingStore || !options.phoneAuthService) throw serviceUnavailable("Phone signup is not configured.");
+      const receipt = options.billingStore.reservePlan({reservationId, planId, duration,
+        phoneHash: options.phoneAuthService.phoneHash(phone), phoneTail: phone.slice(-4)}, billingNow(options));
+      return billingSecurityHeaders(reply).send(receipt);
+    } catch (error) {
+      return sendBillingError(request, reply, toBillingGatewayError(error));
+    }
+  });
+  app.get<{Params: {id: string}}>("/gateway/admin/billing/v1/plan-reservations/:id", billingRouteOptions(), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    if (!options.billingStore) return sendBillingError(request, reply, serviceUnavailable("Billing store is not configured."));
+    const record = options.billingStore.getPlanReservation(request.params.id);
+    if (!record) return sendBillingError(request, reply, new GatewayError({
+      code: "entitlement_not_found", httpStatus: 404, message: "Plan reservation not found."
+    }));
+    return billingSecurityHeaders(reply).send(record);
+  });
   app.post("/gateway/admin/billing/v1/trial-orders", billingRouteOptions(), async (request, reply) => {
     const authError = billingRoutePreflight(request, reply, options);
     if (authError) return authError;

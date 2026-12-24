@@ -6,6 +6,7 @@ import {
   type Entitlement,
   type EntitlementState,
   type PeriodKind,
+  type ReservationDuration,
   type Plan,
   type Scope,
   type TokenLimitPolicy
@@ -36,6 +37,18 @@ export function normalizeCreatePlanInput(input: CreatePlanInput): Plan {
     createdAt: now,
     metadata: input.metadata ?? null
   };
+}
+
+// Calendar cards keep the activation time in China, clamping to the last day of short months.
+export function cardPeriodEnd(start: Date, duration: ReservationDuration): Date {
+  if (duration === "1w") return new Date(start.getTime() + 7 * 86_400_000);
+  const months = { "1m": 1, "3m": 3, "6m": 6 }[duration];
+  const chinaOffset = 8 * 3_600_000;
+  const local = new Date(start.getTime() + chinaOffset);
+  const day = local.getUTCDate();
+  local.setUTCMonth(local.getUTCMonth() + months + 1, 0);
+  local.setUTCDate(Math.min(day, local.getUTCDate()));
+  return new Date(local.getTime() - chinaOffset);
 }
 
 export function entitlementPeriod(

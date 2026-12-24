@@ -31,7 +31,7 @@ import { runInTransaction } from "./sql.js";
 import * as subjectsStore from "./subjects.js";
 import * as externalIdentities from "./external-identities.js";
 import * as entitlements from "./entitlements.js";
-import { activatePendingTrials } from "./billing-events.js";
+import { activatePendingPhoneGrants } from "./billing-plan-reservations.js";
 import * as plans from "./plans.js";
 import * as phoneAuth from "./phone-auth.js";
 import * as unifiedClientKeys from "./unified-client-keys.js";
@@ -115,7 +115,7 @@ export function create(
         throw new GatewayError({ code: "identity_conflict", message: "Phone signup does not match the created subject.", httpStatus: 409 });
       }
       const activated = input.smsVerifiedSignup
-        ? activatePendingTrials(db, input.phoneSignup.phoneHash, subject.id, "signup", now)
+        ? activatePendingPhoneGrants(db, input.phoneSignup.phoneHash, subject.id, "signup", now)
         : 0;
       if (!activated && input.phoneSignupGrantDefaultEntitlement !== false) {
         if (!plans.get(db, phoneSignupFreePlanId)) plans.create(db, phoneSignupFreePlan(now));
