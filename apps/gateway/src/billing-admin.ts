@@ -1,5 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { Worker } from "node:worker_threads";
+import { createReadStream } from "node:fs";
+import { createRequire } from "node:module";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   desktopPublicModelIds,
@@ -91,6 +93,8 @@ import { markGatewayError } from "./http/observation.js";
 import { registerBillingTokenCreditRoutes } from "./billing-token-credits.js";
 import { periodsForExport } from "./token-ranking-data.js";
 import { rankingPage } from "./token-ranking-page.js";
+import { dashboardQuery, beijingDate } from "./token-dashboard-data.js";
+import { tokenDashboardPage } from "./token-dashboard-page.js";
 import { shopTrialPage } from "./shop-trial-page.js";
 
 export const billingAdminTokenEnvName = "GATEWAY_BILLING_ADMIN_TOKEN";
@@ -945,6 +949,41 @@ export function registerBillingAdminRoutes(
     }
   );
 
+  const dashboard = "/gateway/admin/billing/v1/token-dashboard";
+  app.get(dashboard + "-ui", billingRouteOptions(), async (request, reply) => {
+    if (!isBillingAdminAuthConfigured(options) || !options.billingStore) {
+      return sendBillingError(request, reply, serviceUnavailable("Billing store is not configured."));
+    }
+    return billingPageSecurityHeaders(reply, true).type("text/html; charset=utf-8")
+      .send(tokenDashboardPage(beijingDate(+billingNow(options))));
+  });
+  app.get(dashboard + "/exceljs.min.js", billingRouteOptions(), async (_request, reply) => {
+    const path = createRequire(import.meta.url).resolve("exceljs/dist/exceljs.min.js");
+    return billingSecurityHeaders(reply).type("application/javascript").send(createReadStream(path));
+  });
+  app.post(dashboard + "/query", billingRouteOptions(), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    if (!options.billingStore) return sendBillingError(request, reply, serviceUnavailable("Billing store is not configured."));
+    let query;
+    try {
+      query = dashboardQuery(request.body, billingNow(options));
+    } catch (error) {
+      return sendBillingError(request, reply, invalidRequest(errorMessage(error)));
+    }
+    try {
+      const report = await new Promise((resolve, reject) => {
+        const worker = new Worker(new URL("../dist/token-dashboard-worker.js", import.meta.url), { workerData: query });
+        worker.once("message", resolve);
+        worker.once("error", reject);
+        worker.once("exit", () => reject(Error("No dashboard result")));
+      });
+      return billingSecurityHeaders(reply).send(report);
+    } catch (error) {
+      request.log.error({ err: error }, "Token dashboard query failed");
+      return sendBillingError(request, reply, serviceUnavailable("查询失败，请检查用量数据库和万怡内部名单。"));
+    }
+  });
   app.get(
     "/gateway/admin/billing/v1/token-ranking-ui", billingRouteOptions(), async (request, reply) => {
       if (!isBillingAdminAuthConfigured(options)) {
@@ -2192,6 +2231,7 @@ function renderBillingUsagePage(input: { publicModels: BillingPublicModel[] }): 
 <body>
   <header>
     <h1>Billing Usage</h1>
+    <a href="/gateway/admin/billing/v1/token-dashboard-ui" style="color:inherit">Token 消耗看板</a>
     <a href="/gateway/admin/billing/v1/token-ranking-ui" style="color:inherit">万怡 Token 排行导出</a>
     <a href="/gateway/admin/billing/v1/trial-orders-ui" style="color:inherit">小店试用统计</a>
     <label class="token">Billing token
@@ -3646,13 +3686,13 @@ function billingSecurityHeaders(reply: FastifyReply): FastifyReply {
     .header("x-content-type-options", "nosniff");
 }
 
-function billingPageSecurityHeaders(reply: FastifyReply): FastifyReply {
+function billingPageSecurityHeaders(reply: FastifyReply, localScripts = false): FastifyReply {
   return billingSecurityHeaders(reply).header(
     "content-security-policy",
     [
       "default-src 'none'",
       "style-src 'unsafe-inline'",
-      "script-src 'unsafe-inline'",
+      localScripts ? "script-src 'unsafe-inline' 'self'" : "script-src 'unsafe-inline'",
       "connect-src 'self'",
       "base-uri 'none'",
       "form-action 'none'",

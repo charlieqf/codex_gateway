@@ -72,6 +72,31 @@ export function readRoster(text: string): Member[] {
   return roster;
 }
 
+export function resolveRoster(db: DatabaseSync, roster: Member[]) {
+  const lookup = db.prepare(`
+    SELECT id FROM subjects WHERE replace(replace(phone_number,' ',''),'+','') IN (?,?)
+    UNION SELECT subject_id FROM external_subject_registrations
+      WHERE state='linked' AND replace(replace(phone_number,' ',''),'+','') IN (?,?)
+    UNION SELECT id FROM subjects WHERE external_user_id = ?
+  `);
+  const used = new Set<string>();
+  const members = roster.map(({ name, phone, department }) => {
+    const hits = lookup.all(
+      phone,
+      "86" + phone,
+      phone,
+      "86" + phone,
+      "phone_" + phone,
+    );
+    const id = hits.length === 1 ? String(hits[0].id) : null;
+    if (hits.length > 1 || (id && used.has(id)))
+      throw Error("名单中存在重复或有歧义的账号，请核对手机号。");
+    if (id) used.add(id);
+    return { name, id, department, phone };
+  });
+  return { members, used };
+}
+
 export function collectRankings(
   dbPath: string,
   roster: Member[],
@@ -80,27 +105,7 @@ export function collectRankings(
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     db.exec("PRAGMA query_only=ON; BEGIN");
-    const lookup = db.prepare(`
-      SELECT id FROM subjects WHERE replace(replace(phone_number,' ',''),'+','') IN (?,?)
-      UNION SELECT subject_id FROM external_subject_registrations
-        WHERE state='linked' AND replace(replace(phone_number,' ',''),'+','') IN (?,?)
-      UNION SELECT id FROM subjects WHERE external_user_id = ?
-    `);
-    const used = new Set<string>();
-    const members = roster.map(({ name, phone, department }) => {
-      const hits = lookup.all(
-        phone,
-        "86" + phone,
-        phone,
-        "86" + phone,
-        "phone_" + phone,
-      );
-      const id = hits.length === 1 ? String(hits[0].id) : null;
-      if (hits.length > 1 || (id && used.has(id)))
-        throw Error("名单中存在重复或有歧义的账号，请核对手机号。");
-      if (id) used.add(id);
-      return { name, id, department };
-    });
+    const { members, used } = resolveRoster(db, roster);
     const ids = JSON.stringify([...used]);
     const first = db
       .prepare("SELECT MIN(started_at) AS t FROM request_events")

@@ -31,6 +31,9 @@ it("accepts the ranking reader only on its export route and honors revocation", 
     expect(extractBillingAdminTokenPrefix(reader.token)).toBeNull();
     expect((await exportRequest()).statusCode).toBe(400);
     expect((await app.inject({ url: base + "/usage", headers })).statusCode).toBe(403);
+    const dashboard = { method: "POST" as const, url: base + "/token-dashboard/query", payload: {} };
+    expect((await app.inject(dashboard)).statusCode).toBe(401);
+    expect((await app.inject({ ...dashboard, headers })).statusCode).toBe(403);
     expect((await app.inject({ method: "POST", url: base + "/subjects", headers, payload: {} })).statusCode).toBe(403);
     store.revokeBillingAdminTokenByPrefix(reader.record.prefix);
     expect((await exportRequest()).statusCode).toBe(401);
