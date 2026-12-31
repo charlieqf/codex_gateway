@@ -1,5 +1,9 @@
 # System Status
 
+## MedEvidence Token dashboard and Trial 0 (2026-12-31 Beijing)
+
+At 17:50 R760 deployed Gateway `429fe7b` with schema 57. Billing Admin users can [search by name or phone and export filtered Token usage](../implementation/medevidence-token-dashboard-v1.zh-CN.md). Trial 0 grants 15 million tokens per day for one calendar month. [Release checks and activation API](../archive/operations/medevidence-token-dashboard-2026-12-31.md)
+
 ## SMS activation of reserved plans (2026-12-24 Beijing)
 
 At 16:47 R760 deployed Gateway `0473250` with schema 57. Operators can [reserve a livestream card or internal plan by phone](./phone-plan-reservations.zh-CN.md). The period starts on verified signup or account linking. [Release checks](../archive/operations/phone-plan-reservations-2026-12-24.md)
