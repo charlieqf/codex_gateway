@@ -29,6 +29,11 @@ export type BillingEventType = (typeof billingEventTypes)[number];
 export type BillingApplyMode = "apply" | "log_only";
 export type BillingEventStatus = "applied" | "failed" | "ignored";
 export const billingTrialProvider = "shop_trial";
+export const offlineTrialPlanId = "plan_offline_0_trial_daily_15m_v1";
+export const offlineTrialDailyTokens = 15_000_000;
+export type OfflineTrialResult =
+  | { status: "new_account"; end: Date }
+  | { status: "activated" | "already_active"; end: Date; subjectId: string };
 export type TrialDuration = "1w" | "1m" | "3m";
 export type BillingTrialOrder = {
   orderId: string;
@@ -303,6 +308,7 @@ export interface DisableBillingSubjectResult extends BillingSubjectDetails {
 }
 
 export interface BillingAdminStore extends TokenCreditStore {
+  grantOfflineTrialByPhone(phone: string, phoneHash: string, now: Date): OfflineTrialResult;
   reservePlan(input: PlanReservationInput, now: Date): PlanReservationRecord & {idempotent_replay: boolean};
   getPlanReservation(id: string): PlanReservationRecord | null;
   registerBillingTrialOrder(order: BillingTrialOrder, phoneHash: string, phoneTail: string, now: Date): TrialOrderRecord & {idempotent_replay: boolean};

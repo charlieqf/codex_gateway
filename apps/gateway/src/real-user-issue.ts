@@ -114,9 +114,15 @@ export interface RealUserIssueInput {
   planId: string;
   scope: string;
   rate: RateLimitPolicy;
+  /** Exact start for a calendar card. Older manual jobs use their original one-minute offset. */
+  periodStart?: string;
   entitlementEnd: Date;
   keyExpiresAt: Date;
   requireImageCapability: boolean;
+}
+
+export function issuancePeriodStart(job: RealUserIssueJob): Date {
+  return job.input?.periodStart ? new Date(job.input.periodStart) : new Date(job.createdAt.getTime() - 60_000);
 }
 
 export interface RealUserIssueJobStoreOptions {
@@ -600,7 +606,7 @@ export async function runRealUserIssueJob(
       externalOrderId: `manual_trial_${stamp}`,
       externalEventId: `evt_${stamp}`,
       idempotencyKey: `${input.provider}:${input.externalUserId}:purchase:${stamp}`,
-      periodStart: new Date(originalJob.createdAt.getTime() - 60_000),
+      periodStart: issuancePeriodStart(originalJob),
       periodEnd: input.entitlementEnd
     });
     deps.assertAccountUnchanged?.(subjectId);

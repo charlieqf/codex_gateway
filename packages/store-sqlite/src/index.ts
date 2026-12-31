@@ -11,6 +11,7 @@ import * as billingAdminTokens from "./billing-admin-tokens.js";
 import * as billingEvents from "./billing-events.js";
 import * as trialOrders from "./billing-trial-orders.js";
 import * as planReservations from "./billing-plan-reservations.js";
+import { grantOfflineTrialByPhone } from "./billing-offline-trial.js";
 import * as tokenCredits from "./token-credits.js";
 import type { GrantTokenCreditsInput } from "@codex-gateway/core";
 import * as billingSubjects from "./billing-subjects.js";
@@ -392,6 +393,9 @@ export class SqliteGatewayStore implements GatewayStore, IdentityRequestAuditSto
     return adminAudit.list(this.db, input);
   }
 
+  grantOfflineTrialByPhone(phone: string, phoneHash: string, now: Date) {
+    return grantOfflineTrialByPhone(this.db, phone, phoneHash, now);
+  }
   reservePlan(input: PlanReservationInput, now: Date) {
     return planReservations.register(this.db, input, now);
   }

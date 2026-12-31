@@ -7,6 +7,8 @@ import {
   desktopPublicModelIds,
   mergeEntitlementTokenPolicy,
   normalizeMainlandChinaPhone,
+  offlineTrialDailyTokens,
+  offlineTrialPlanId,
   billingPayloadHash,
   type BillingTrialOrder,
   type TrialOrderQuery,
@@ -70,6 +72,7 @@ import {
   defaultExternalUserId,
   credentialLabel,
   IssueValidationError,
+  issuancePeriodStart,
   defaultRealUserIssueRate,
   defaultRealUserPlanId,
   defaultRealUserProvider,
@@ -1130,6 +1133,79 @@ export function registerBillingAdminRoutes(
     });
   }
 
+  function startIssuance(request: FastifyRequest, parsed: RealUserIssueInput, publicBaseUrl: string) {
+    const actorTokenPrefix = billingActorTokenPrefix(request);
+    const job = realUserIssueJobs.create({
+      externalUserId: parsed.externalUserId, displayName: parsed.name, phone: parsed.phone,
+      actorTokenPrefix, issuanceInput: parsed
+    });
+    realUserIssueJobs.acquire(job.id);
+    recordRealUserIssueAudit(options, {
+      subjectId: null, externalUserId: parsed.externalUserId, jobId: job.id, actorTokenPrefix,
+      planId: parsed.planId, status: "ok", errorMessage: null, phase: "started"
+    });
+    launchIssuance(job.id, publicBaseUrl, "resume");
+    markIdentityFacts(request, { jobId: job.id, stage: "response" });
+    return job;
+  }
+
+  const trialUrl = "/gateway/admin/billing/v1/trial-0";
+  app.post(trialUrl, billingRouteOptions("issuance_create"), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    const body = request.body;
+    if ((!hasExactObjectKeys(body, ["phone"]) && !hasExactObjectKeys(body, ["phone", "name"])) ||
+        typeof body.phone !== "string") {
+      return sendBillingError(request, reply, invalidRequest("Expected phone and an optional name."));
+    }
+    const phone = normalizeMainlandChinaPhone(body.phone);
+    if (!phone) return sendBillingError(request, reply, invalidRequest("Invalid phone number."));
+    const name = body.name === undefined ? "用户" + phone.slice(-4) : requiredString(body.name, "name");
+    if (name instanceof GatewayError) return sendBillingError(request, reply, name);
+    if (!options.billingStore || options.phoneAuthService?.mode !== "transition") {
+      return sendBillingError(request, reply, serviceUnavailable("Phone signup is not configured."));
+    }
+    try {
+      const now = billingNow(options);
+      const result = options.billingStore.grantOfflineTrialByPhone(phone, options.phoneAuthService.phoneHash(phone), now);
+      const phone_tail = phone.slice(-4);
+      if (result.status !== "new_account") {
+        markIdentityFacts(request, {subjectId: result.subjectId, stage: "response"});
+        return billingSecurityHeaders(reply).send({status: result.status, phone_tail, plan_id: offlineTrialPlanId,
+          daily_tokens: offlineTrialDailyTokens, period_end: result.end.toISOString()});
+      }
+      const ready = realUserIssueReadiness(options);
+      if (ready instanceof GatewayError) throw ready;
+      if (!realUserIssueJobs.durable) throw serviceUnavailable("Durable issuance storage is required.");
+      const job = startIssuance(request, {
+        name, phone, externalUserId: defaultExternalUserId(phone), provider: defaultRealUserProvider,
+        planId: offlineTrialPlanId, scope: "code", rate: defaultRealUserIssueRate, periodStart: now.toISOString(),
+        entitlementEnd: result.end, keyExpiresAt: result.end, requireImageCapability: false
+      }, ready.publicBaseUrl);
+      return billingSecurityHeaders(reply).code(202).send({status: "processing", phone_tail, job_id: job.id});
+    } catch (err) {
+      return sendBillingError(request, reply, toBillingGatewayError(err));
+    }
+  });
+
+  // The normal issuance status response may include a full key. Promotion needs only a receipt.
+  app.get<{ Params: { jobId: string } }>(trialUrl + "/:jobId", billingRouteOptions("issuance_get"), async (request, reply) => {
+    const authError = billingRoutePreflight(request, reply, options);
+    if (authError) return authError;
+    const job = realUserIssueJobs.get(request.params.jobId);
+    if (!job || job.input?.planId !== offlineTrialPlanId || !job.input.periodStart || job.actorTokenPrefix !== billingActorTokenPrefix(request)) {
+      return sendBillingError(request, reply, new GatewayError({code: "issue_job_not_found", httpStatus: 404, message: "Trial job not found."}));
+    }
+    markIdentityFacts(request, {jobId: job.id, subjectId: job.subjectId, stage: "response"});
+    const receipt = {phone_tail: job.phoneTail, job_id: job.id};
+    if (job.state === "succeeded" && job.result) {
+      return billingSecurityHeaders(reply).send({...receipt, status: "activated", plan_id: job.result.planId,
+        daily_tokens: offlineTrialDailyTokens, period_end: job.result.entitlementEnd.toISOString()});
+    }
+    const processing = ["queued", "running", "compensating"].includes(job.state);
+    return billingSecurityHeaders(reply).send({...receipt, status: processing ? "processing" : job.state});
+  });
+
   app.post<{ Body: unknown }>(
     "/gateway/admin/billing/v1/real-user-issue",
     billingRouteOptions("issuance_create"),
@@ -1149,39 +1225,12 @@ export function registerBillingAdminRoutes(
         return sendBillingError(request, reply, parsed);
       }
 
-      const actorTokenPrefix = billingActorTokenPrefix(request);
-      let job;
       try {
-        job = realUserIssueJobs.create({
-          externalUserId: parsed.externalUserId,
-          displayName: parsed.name,
-          phone: parsed.phone,
-          actorTokenPrefix,
-          issuanceInput: parsed
-        });
-        realUserIssueJobs.acquire(job.id);
+        const job = startIssuance(request, parsed, ready.publicBaseUrl);
+        return billingSecurityHeaders(reply).code(202).send(publicRealUserIssueJob(job, { includeKey: false }));
       } catch (err) {
         return sendBillingError(request, reply, toBillingGatewayError(err));
       }
-
-      recordRealUserIssueAudit(options, {
-        subjectId: null,
-        externalUserId: parsed.externalUserId,
-        jobId: job.id,
-        actorTokenPrefix,
-        planId: parsed.planId,
-        status: "ok",
-        errorMessage: null,
-        phase: "started"
-      });
-
-      // Fire and forget: the operator polls the job for progress. Issuance
-      // takes tens of seconds, far longer than a request should stay open.
-      launchIssuance(job.id, ready.publicBaseUrl, "resume");
-
-      markIdentityFacts(request, { jobId: job.id, stage: "response" });
-      reply.code(202);
-      return billingSecurityHeaders(reply).send(publicRealUserIssueJob(job, { includeKey: false }));
     }
   );
 
@@ -2988,7 +3037,7 @@ function buildRealUserIssueDeps(
       ...originalInput, subjectId, taskId,
       allowedPublicModels: realUserDesktopPublicModelIds,
       phoneHash: options.phoneAuthService!.phoneHash(originalInput.phone),
-      periodStart: new Date(job.createdAt.getTime() - 60_000),
+      periodStart: issuancePeriodStart(job),
       credentialLabel: credentialLabel(job.createdAt, originalInput.name),
       now: billingNow(options), assertOwnership: assertOwner, ...extra
     });

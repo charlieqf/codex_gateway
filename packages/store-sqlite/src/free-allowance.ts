@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { GatewayError, phoneSignupFreePlan, phoneSignupFreePlanId, type Entitlement } from "@codex-gateway/core";
+import { GatewayError, offlineTrialPlanId, phoneSignupFreePlan, phoneSignupFreePlanId, type Entitlement } from "@codex-gateway/core";
 import { entitlementColumns } from "./columns.js";
 import { rowToEntitlement } from "./row-mappers.js";
 import { insertTransitionAudit } from "./entitlement-audit.js";
@@ -20,7 +20,7 @@ export const calendarMonthPlans = [...paidMembershipPlanIds,
   "plan_offline_3_standard_monthly_500m_v1", "plan_offline_4_standard_yearly_800m_v1"];
 // Offline cards share the allowance ledger without changing retail credential or renewal rules.
 const sharedPlanIds = [...calendarMonthPlans, trialPlanId, weekCardPlan,
-  "plan_offline_0_trial_daily_15m_v1", "plan_offline_2_live_month_200m_v1"];
+  offlineTrialPlanId, "plan_offline_2_live_month_200m_v1"];
 export const freePlanSql = `(plan_id IN ('${freePlanIds.join("', '")}') OR plan_id GLOB '${giftPlanPrefix}*') AND period_kind = 'unlimited' AND period_end IS NULL`;
 export const paidPlanSql = `plan_id IN ('${paidPlanIds.join("', '")}')`;
 export const sharedPlanSql = `plan_id IN ('${sharedPlanIds.join("', '")}')`;

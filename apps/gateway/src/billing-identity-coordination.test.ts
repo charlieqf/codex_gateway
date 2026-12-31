@@ -558,6 +558,105 @@ describe("issuance recovery against the billing ledger", () => {
   }
   const payload = {name: "Test User", phone: "13800138000", plan_id: "plan_test"};
 
+  describe("Trial 0 by phone", () => {
+    const url = "/gateway/admin/billing/v1/trial-0";
+    const planId = "plan_offline_0_trial_daily_15m_v1";
+    function setup(daily = 15_000_000) {
+      const f = fixture();
+      const template = f.store.getPlan("plan_test")!;
+      f.store.createPlan({...template, id: planId, now,
+        policy: {...template.policy, tokensPerDay: daily, tokensPerMonth: null}});
+      const activate = (body: object = {phone: payload.phone}) =>
+        f.app.inject({method: "POST", url, headers, payload: body});
+      return {...f, activate};
+    }
+
+    it("issues one calendar month immediately, with matching key expiries and no key in the receipt", async () => {
+      const f = setup();
+      validation(f);
+      const start = new Date("2027-01-30T16:15:00.000Z"); // Jan 31 in Beijing
+      const end = "2027-02-27T16:15:00.000Z";
+      f.routeOptions.now = () => start;
+      vi.setSystemTime(start);
+      const accepted = await f.activate({phone: payload.phone, name: "试用示例"});
+      expect(accepted.statusCode).toBe(202);
+      const id = accepted.json().job_id;
+      expect(accepted.json()).toEqual({status: "processing", phone_tail: "8000", job_id: id});
+      expect((await waitJob(f.app, id)).state).toBe("succeeded");
+      const read = await f.app.inject({url: url + "/" + id, headers});
+      expect(read.json()).toEqual({status: "activated", job_id: id, phone_tail: "8000",
+        plan_id: planId, daily_tokens: 15_000_000, period_end: end});
+      f.routeOptions.access!.nextToken = "another-integration-test-admin";
+      expect((await f.app.inject({url: url + "/" + id,
+        headers: {authorization: "Bearer another-integration-test-admin"}})).statusCode).toBe(404);
+      expect(f.store.listEntitlements()).toMatchObject([{planId, state: "active", periodStart: start, periodEnd: new Date(end)}]);
+      expect(f.store.listAccessCredentials()[0]!.expiresAt.toISOString()).toBe(end);
+      expect(f.store.listUnifiedClientKeys()[0]!.expiresAt.toISOString()).toBe(end);
+      expect((await f.activate({phone: "+86" + payload.phone})).json()).toMatchObject({status: "already_active", period_end: end});
+      expect(f.store.listSubjects()[0]?.name).toBe("试用示例");
+      expect(f.createUser).toHaveBeenCalledTimes(1);
+      expect(f.store.listEntitlements()).toHaveLength(1);
+    });
+
+    it("keeps the same login and signup Free, including on concurrent submissions", async () => {
+      const f = setup();
+      const subjectId = (await f.create("free", "signup:free", payload.phone)).json().subject.id;
+      const free = f.store.listEntitlements({subjectId})[0]!;
+      const keys = f.store.listUnifiedClientKeys({subjectId});
+      const replies = await Promise.all([f.activate(), f.activate()]);
+      expect(replies.map(r => r.json().status).sort()).toEqual(["activated", "already_active"]);
+      expect(f.store.listUnifiedClientKeys({subjectId})).toEqual(keys);
+      expect(f.store.listEntitlements({subjectId})).toHaveLength(2);
+      expect(f.store.getEntitlement(free.id)).toEqual(free);
+      expect(f.store.entitlementAccessForSubject(subjectId, now)).toMatchObject({status: "active",
+        entitlement: {planId, policySnapshot: {tokensPerDay: 15_000_000}}});
+      expect(f.store.entitlementAccessForSubject(subjectId, new Date("2026-10-09T00:00:00Z")))
+        .toMatchObject({status: "active", entitlement: {id: free.id}});
+    });
+
+    it("refuses conflicting plans without replacing them or changing credentials", async () => {
+      const f = setup();
+      const {subject} = f.seed();
+      f.pay(subject.id);
+      await f.resolve("existing");
+      const before = f.store.listEntitlements();
+      expect((await f.activate()).statusCode).toBe(409);
+      expect(f.store.listEntitlements()).toEqual(before);
+      expect(f.createUser).not.toHaveBeenCalled();
+    });
+
+    it("does not start a second grant while a phone order is waiting for SMS", async () => {
+      const f = setup();
+      const order = await f.app.inject({method: "POST", url: "/gateway/admin/billing/v1/trial-orders",
+        headers, payload: {phone: payload.phone, order_id: "shop-test", duration: "1w", daily_tokens: 100}});
+      expect(order.json().status).toBe("pending");
+      expect((await f.activate()).statusCode).toBe(409);
+      expect(f.createUser).not.toHaveBeenCalled();
+      expect(f.store.listEntitlements()).toHaveLength(0);
+    });
+
+    it("does not shorten a trial or silently extend an existing login that expires too soon", async () => {
+      const f = setup();
+      const {subject} = f.seed();
+      await f.resolve("short-credential");
+      const before = f.store.listUnifiedClientKeys({subjectId: subject.id});
+      f.routeOptions.now = () => new Date("2027-09-01T00:00:00Z");
+      expect((await f.activate()).statusCode).toBe(409);
+      expect(f.store.listUnifiedClientKeys({subjectId: subject.id})).toEqual(before);
+      expect(f.store.listEntitlements()).toHaveLength(0);
+    });
+
+    it("requires authentication, one phone, fixed terms and a matching live plan", async () => {
+      const f = setup(20_000_000);
+      expect((await f.app.inject({method: "POST", url, payload: {phone: payload.phone}})).statusCode).toBe(401);
+      for (const body of [{phone: [payload.phone]}, {phone: "123"}, {phone: payload.phone, name: " "}, {phone: payload.phone, duration: "3m"}, payload]) {
+        expect((await f.activate(body)).statusCode).toBe(400);
+      }
+      expect((await f.activate()).statusCode).toBe(409);
+      expect(f.createUser).not.toHaveBeenCalled();
+    });
+  });
+
   it.each(["active", "disabled", "archived"] as const)("rejects a phone owned by a %s account without linking or changing it", async state => {
     const f = fixture();
     const existing = f.seed();
